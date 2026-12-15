@@ -84,3 +84,8 @@ if %errorlevel% neq 0 (
     echo [ERROR] Deployment manager exited with an error.
     pause
 )
+
+
+
+
+

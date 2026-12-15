@@ -117,8 +117,14 @@ def test_schema_initialization(temp_db):
     cur_v6 = conn.execute("SELECT version, description FROM schema_migrations WHERE version = 6;")
     row_v6 = cur_v6.fetchone()
     assert row_v6 is not None
-    assert row_v6["version"] == SCHEMA_VERSION
+    assert row_v6["version"] == 6
     assert "human review" in row_v6["description"]
+
+    cur_v7 = conn.execute("SELECT version, description FROM schema_migrations WHERE version = 7;")
+    row_v7 = cur_v7.fetchone()
+    assert row_v7 is not None
+    assert row_v7["version"] == SCHEMA_VERSION
+    assert "ocr_test_records" in row_v7["description"]
 
 
 

@@ -145,6 +145,32 @@ class SessionStore:
             # Fallback: keep in-memory only if disk write fails
             pass
 
+    def cleanup_expired_sessions(
+        self,
+        unowned_max_age_seconds: int = 7 * 24 * 3600,
+        owned_max_age_seconds: int = 30 * 24 * 3600,
+    ) -> int:
+        """Safely prunes expired disk sessions by TTL without deleting active user sessions."""
+        if not self.storage_dir.exists():
+            return 0
+        now = time.time()
+        removed = 0
+        with self._lock:
+            for p in self.storage_dir.glob("*.json"):
+                try:
+                    data = json.loads(p.read_text(encoding="utf-8"))
+                    updated_at = float(data.get("updated_at") or data.get("created_at") or p.stat().st_mtime)
+                    has_owner = bool((data.get("metadata") or {}).get("owner_id"))
+                    ttl = owned_max_age_seconds if has_owner else unowned_max_age_seconds
+                    if now - updated_at > ttl:
+                        sid = data.get("session_id") or p.stem
+                        self._memory_cache.pop(sid, None)
+                        p.unlink(missing_ok=True)
+                        removed += 1
+                except Exception:
+                    continue
+        return removed
+
 
 # Global singleton instance
 session_store = SessionStore()

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     SochnaSetu AI — Unified Windows Master Launcher with Automatic Ollama Lifecycle & Clean Shutdown
 .DESCRIPTION
@@ -15,6 +15,7 @@
 
 param (
     [switch]$NoBrowser = $false,
+    [switch]$Public = $false,
     [string]$HostAddress = "0.0.0.0",
     [int]$BackendPort = 8000,
     [int]$FrontendPort = 5173,
@@ -34,6 +35,7 @@ $Global:OllamaPreExisting = $false
 $Global:OllamaProcess = $null
 $Global:BackendProcess = $null
 $Global:FrontendProcess = $null
+$Global:TunnelProcess = $null
 $Global:IsShuttingDown = $false
 
 Write-Host "======================================================================" -ForegroundColor Cyan
@@ -68,7 +70,16 @@ function Stop-SochnaSetuServices {
         Write-Host " [OK] Ollama model memory unload request dispatched." -ForegroundColor Green
     } catch {}
 
-    # 3. Terminate Frontend process
+    # 3. Terminate Tunnel process (if started)
+    if ($Global:TunnelProcess) {
+        Write-Host " [SHUTDOWN] Stopping Cloudflare Tunnel (PID: $($Global:TunnelProcess.Id))..." -ForegroundColor Yellow
+        try {
+            Stop-Process -Id $Global:TunnelProcess.Id -Force -ErrorAction SilentlyContinue
+            & taskkill /PID $Global:TunnelProcess.Id /T /F 2>$null | Out-Null
+        } catch {}
+    }
+
+    # 4. Terminate Frontend process
     if ($Global:FrontendProcess) {
         Write-Host " [SHUTDOWN] Stopping React frontend (PID: $($Global:FrontendProcess.Id))..." -ForegroundColor Yellow
         try {
@@ -110,7 +121,7 @@ function Stop-SochnaSetuServices {
 }
 
 # Register Ctrl+C & SIGINT handlers
-[Console]::TreatControlCAsInput = $false
+try { [Console]::TreatControlCAsInput = $false } catch {}
 Register-EngineEvent -SourceIdentifier ([System.Management.Automation.PsEngineEvent]::Exiting) -Action {
     Stop-SochnaSetuServices
 } | Out-Null
@@ -253,7 +264,7 @@ try {
     # -------------------------------------------------------------------------
     Write-Host "`n[3/5] Starting FastAPI Backend Server on port $BackendPort..." -ForegroundColor White
     $backendArgs = "-m uvicorn notice2action.api.server:app --app-dir src --host $HostAddress --port $BackendPort"
-    $Global:BackendProcess = Start-Process -FilePath $PythonExe -ArgumentList $backendArgs -WorkingDirectory $ProjectRoot -RedirectStandardOutput $beLog -RedirectStandardError $beLog -PassThru -WindowStyle Hidden
+    $Global:BackendProcess = Start-Process -FilePath $PythonExe -ArgumentList $backendArgs -WorkingDirectory $ProjectRoot -RedirectStandardOutput $beLog -RedirectStandardError "${beLog}.err" -PassThru -WindowStyle Hidden
     Write-Host "       FastAPI backend process spawned (PID: $($Global:BackendProcess.Id))." -ForegroundColor Gray
 
     # Wait for Backend to become healthy
@@ -278,10 +289,22 @@ try {
     # -------------------------------------------------------------------------
     # Step 4: Launch React 19 / Vite Frontend
     # -------------------------------------------------------------------------
-    Write-Host "`n[4/5] Starting React 19 / Vite Frontend on port $FrontendPort..." -ForegroundColor White
     $frontendDir = Join-Path $ProjectRoot "frontend"
-    $frontendArgs = "run dev -- --host $HostAddress --port $FrontendPort"
-    $Global:FrontendProcess = Start-Process -FilePath $NpmCmd.Source -ArgumentList $frontendArgs -WorkingDirectory $frontendDir -RedirectStandardOutput $feLog -RedirectStandardError $feLog -PassThru -WindowStyle Hidden
+    if ($Public) {
+        $distIndex = Join-Path $frontendDir "dist\index.html"
+        if (-not (Test-Path $distIndex)) {
+            Write-Host "`n[4/5] Building production React bundle..." -ForegroundColor White
+            Push-Location $frontendDir
+            & $NpmCmd.Source run build
+            Pop-Location
+        }
+        Write-Host "`n[4/5] Starting Production Frontend Preview on 127.0.0.1:$FrontendPort..." -ForegroundColor White
+        $frontendArgs = "run preview -- --host 127.0.0.1 --port $FrontendPort"
+    } else {
+        Write-Host "`n[4/5] Starting React 19 / Vite Frontend on port $FrontendPort..." -ForegroundColor White
+        $frontendArgs = "run dev -- --host $HostAddress --port $FrontendPort"
+    }
+    $Global:FrontendProcess = Start-Process -FilePath $NpmCmd.Source -ArgumentList $frontendArgs -WorkingDirectory $frontendDir -RedirectStandardOutput $feLog -RedirectStandardError "${feLog}.err" -PassThru -WindowStyle Hidden
     Write-Host "       React Vite process spawned (PID: $($Global:FrontendProcess.Id))." -ForegroundColor Gray
 
     # Persist PID lockfile for supervisor and external discovery
@@ -303,7 +326,7 @@ try {
     for ($i = 0; $i -lt 15; $i++) {
         Start-Sleep -Seconds 1
         try {
-            $feResp = Invoke-WebRequest -Uri "http://127.0.0.1:$FrontendPort" -Method Head -TimeoutSec 2 -ErrorAction Stop
+            $feResp = Invoke-WebRequest -Uri "http://127.0.0.1:$FrontendPort" -Method Head -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop
             if ($feResp.StatusCode -eq 200) {
                 $frontendReady = $true
                 break
@@ -332,6 +355,47 @@ try {
     Write-Host "       * FastAPI Backend:     http://${wifiIp}:$BackendPort" -ForegroundColor Green
     Write-Host "       * API Interactive Docs:http://localhost:$BackendPort/docs" -ForegroundColor Green
     Write-Host "       * Ollama Local AI:     $OllamaUrl" -ForegroundColor Green
+
+    if ($Public) {
+        $cfCmd = Get-Command cloudflared -ErrorAction SilentlyContinue
+        if (-not $cfCmd) {
+            Write-Host "`n[ERROR] 'cloudflared' not found in PATH. Install cloudflared to expose public HTTPS URL." -ForegroundColor Red
+        } else {
+            $tunnelLog = Join-Path $ProjectRoot "data\cloudflared_tunnel.log"
+            $tunnelErr = Join-Path $ProjectRoot "data\cloudflared_tunnel.err.log"
+            if (Test-Path $tunnelLog) { Remove-Item $tunnelLog -Force -ErrorAction SilentlyContinue }
+            if (Test-Path $tunnelErr) { Remove-Item $tunnelErr -Force -ErrorAction SilentlyContinue }
+            Write-Host "`n[PUBLIC] Starting Cloudflare Quick Tunnel (HTTP/2 -> http://127.0.0.1:$FrontendPort)..." -ForegroundColor Cyan
+            $Global:TunnelProcess = Start-Process -FilePath $cfCmd.Source -ArgumentList "tunnel --url http://127.0.0.1:$FrontendPort --protocol http2" -WorkingDirectory $ProjectRoot -RedirectStandardOutput $tunnelLog -RedirectStandardError $tunnelErr -PassThru -WindowStyle Hidden
+            $publicUrl = $null
+            for ($t = 0; $t -lt 25; $t++) {
+                Start-Sleep -Seconds 1
+                foreach ($lf in @($tunnelLog, $tunnelErr)) {
+                    if (Test-Path $lf) {
+                        $txt = Get-Content $lf -Raw -ErrorAction SilentlyContinue
+                        if ($txt -match '(https://[a-z0-9-]+\.trycloudflare\.com)') {
+                            $publicUrl = $Matches[1]
+                            break
+                        }
+                    }
+                }
+                if ($publicUrl) { break }
+            }
+            if ($publicUrl) {
+                $pubVerified = $false
+                for ($v = 0; $v -lt 6; $v++) {
+                    try {
+                        $pr = Invoke-WebRequest -Uri "$publicUrl/api/health" -UseBasicParsing -TimeoutSec 5 -ErrorAction Stop
+                        if ($pr.StatusCode -eq 200) { $pubVerified = $true; break }
+                    } catch { Start-Sleep -Seconds 2 }
+                }
+                Write-Host "       * PUBLIC HTTPS URL:    $publicUrl  (Verified: $pubVerified)" -ForegroundColor Yellow
+                Write-Host "       * Note: Quick Tunnel URL is temporary and changes on restart." -ForegroundColor Gray
+            } else {
+                Write-Host "       [WARNING] Timed out waiting for trycloudflare.com URL. Check $tunnelErr" -ForegroundColor Yellow
+            }
+        }
+    }
 
     if (-not $NoBrowser) {
         Write-Host "`nOpening default browser at http://localhost:$FrontendPort..." -ForegroundColor Cyan

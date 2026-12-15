@@ -68,12 +68,13 @@ def extract_critical_tokens(text: str) -> List[str]:
     """
     # Matches dates (e.g. 15-11-2026, Nov 15, 2026), percentages (85%), amounts (Rs. 500, $1000, 50,000)
     patterns = [
+        r"\b\d{4}-\d{1,2}-\d{1,2}\b",
         r"\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b",
         r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}\b",
         r"\b\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*,?\s+\d{4}\b",
         r"(?:rs\.?|inr|₹|\$)\s*\d+(?:,\d+)*(?:\.\d+)?",
-        r"\b\d+%\b",
-        r"\b\d{4,}\b",
+        r"\b\d+(?:\.\d+)?%",
+        r"\b\d+\b",
     ]
     tokens = []
     for pat in patterns:
@@ -114,9 +115,7 @@ def verify_fact_grounding(fact: ExtractedFact, raw_notice_text: str) -> Extracte
     # Case 1: Unstated
     if (
         fact.status == CertaintyStatus.NOT_STATED
-        or "not stated" in val_lower
-        or "not mentioned" in val_lower
-        or "n/a" == val_lower.strip()
+        or val_lower.strip() in ("not stated", "not stated in the notice", "not mentioned", "not mentioned in the notice", "n/a")
         or not fact.value.strip()
     ):
         return ExtractedFact(
@@ -159,14 +158,13 @@ def verify_fact_grounding(fact: ExtractedFact, raw_notice_text: str) -> Extracte
         )
 
     # Case 3: Critical Entity Verification (dates, amounts, numbers)
-    # Ensure critical numbers in the extracted value exist in the quote or notice
+    # Ensure critical numbers in the extracted value exist in the supporting quote
     fact_tokens = extract_critical_tokens(fact.value)
-    notice_tokens = extract_critical_tokens(raw_notice_text)
     quote_tokens = extract_critical_tokens(fact.evidence_quote)
 
     for tok in fact_tokens:
-        # If a critical token is in the fact but not in the quote or notice, it was altered/invented
-        if tok not in quote_tokens and tok not in notice_tokens:
+        # If a critical token is in the fact but not in the supporting quote, it is ungrounded/conflicting
+        if tok not in quote_tokens:
             return ExtractedFact(
                 field_name=fact.field_name,
                 value=fact.value,
@@ -242,6 +240,9 @@ def verify_structured_notice(notice: StructuredNotice, raw_text: str) -> Structu
         ("Notice Number", verified_ref_num),
         ("Notice Date", verified_date),
         ("Recipient", verified_recipient),
+        ("Main Subject", verified_main_subj),
+        ("Required Action & Deadline", verified_req_action_dl),
+        ("Important Conditions", verified_conditions),
     ]
     for fname, fval in fields:
         if fval.status == CertaintyStatus.NOT_STATED and fname not in missing_items:
@@ -250,7 +251,7 @@ def verify_structured_notice(notice: StructuredNotice, raw_text: str) -> Structu
     # Recalculate uncertain details
     uncertain_items: List[str] = list(notice.uncertain_or_conflicting_details)
     for fname, fval in fields:
-        if fval.requires_confirmation and fname not in uncertain_items:
+        if fval.requires_confirmation and not any(item.startswith(f"{fname}:") for item in uncertain_items):
             uncertain_items.append(f"{fname}: {fval.explanation or 'Needs confirmation'}")
 
     return StructuredNotice(

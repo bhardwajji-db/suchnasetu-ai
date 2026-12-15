@@ -103,14 +103,15 @@ class AuthService:
                 )
                 return True
 
-    def check_guest_rate_limit(self, client_ip: str, increment: bool = False) -> Tuple[bool, int]:
+    def check_guest_rate_limit(
+        self,
+        client_ip: str,
+        increment: bool = False,
+        guest_id: Optional[str] = None,
+    ) -> Tuple[bool, int]:
         """
-        Check and enforce guest analysis rate limit: max 10 requests per 10 minutes per IP.
-        In local development (APP_ENV != 'production' and dev_unlimited_guest_quota=True),
-        local loopback addresses (127.0.0.1, ::1, localhost, testclient) are granted unlimited quota
-        to allow repeatable testing of real uploaded notices without registration friction.
-        Production environment strictly enforces guest_rate_limit_per_window (10/10min) for all IPs.
-        Returns: (is_allowed, remaining_quota)
+        Check and enforce guest analysis rate limit: max 10 requests per 10 minutes.
+        Keys by verified guest_id when available (NAT-safe), falling back to client_ip.
         """
         is_loopback = _is_dev_client_ip(client_ip)
         is_dev_unlimited = getattr(config, "dev_unlimited_guest_quota", True) and getattr(config, "app_env", "development").lower() != "production"
@@ -119,7 +120,7 @@ class AuthService:
 
         max_reqs = int(getattr(config, "guest_rate_limit_per_window", 10))
         window_sec = 600.0  # 10 minutes
-        key = f"guest_limit:{client_ip}"
+        key = f"guest_limit:id:{guest_id}" if guest_id else f"guest_limit:{client_ip}"
         now = time.time()
         db = get_db()
         conn = db.get_connection()
@@ -148,14 +149,14 @@ class AuthService:
                     return True, max(0, max_reqs - (count + 1))
                 return True, max(0, max_reqs - count)
 
-    def consume_guest_quota(self, client_ip: str) -> Tuple[bool, int]:
+    def consume_guest_quota(self, client_ip: str, guest_id: Optional[str] = None) -> Tuple[bool, int]:
         """
         Atomically consumes one unit of guest quota when a valid analysis request begins.
         Returns: (is_allowed, remaining_quota)
         """
-        return self.check_guest_rate_limit(client_ip, increment=True)
+        return self.check_guest_rate_limit(client_ip, increment=True, guest_id=guest_id)
 
-    def refund_guest_quota(self, client_ip: str) -> None:
+    def refund_guest_quota(self, client_ip: str, guest_id: Optional[str] = None) -> None:
         """
         Refunds one quota unit if analysis fails due to backend/infrastructure downtime.
         Prevents guest penalty on local Ollama offline or missing model errors.
@@ -165,13 +166,18 @@ class AuthService:
         if is_loopback and is_dev_unlimited:
             return
 
-        key = f"guest_limit:{client_ip}"
+        key = f"guest_limit:id:{guest_id}" if guest_id else f"guest_limit:{client_ip}"
         db = get_db()
         conn = db.get_connection()
         with conn:
             conn.execute("UPDATE rate_limits SET count = MAX(0, count - 1) WHERE key = ?", (key,))
 
-    def check_ocr_rate_limit(self, client_ip: str, is_authenticated: bool = False) -> Tuple[bool, int]:
+    def check_ocr_rate_limit(
+        self,
+        client_ip: str,
+        is_authenticated: bool = False,
+        guest_id: Optional[str] = None,
+    ) -> Tuple[bool, int]:
         """
         Enforces rate limiting on OCR requests (default 30/min for guests, 60/min for authenticated citizens).
         Loopback IPs in local development are exempt to facilitate testing.
@@ -184,7 +190,12 @@ class AuthService:
 
         max_reqs = getattr(config, "ocr_rate_limit_auth_per_min", 60) if is_authenticated else getattr(config, "ocr_rate_limit_guest_per_min", 30)
         window_sec = 60.0
-        key = f"ocr_limit:{'auth' if is_authenticated else 'guest'}:{client_ip}"
+        if is_authenticated:
+            key = f"ocr_limit:auth:{client_ip}"
+        elif guest_id:
+            key = f"ocr_limit:guest:{guest_id}"
+        else:
+            key = f"ocr_limit:guest:{client_ip}"
         now = time.time()
         db = get_db()
         conn = db.get_connection()

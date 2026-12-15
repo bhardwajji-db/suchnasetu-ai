@@ -118,6 +118,14 @@ def detect_image_orientation(image: Image.Image) -> Tuple[Image.Image, int]:
             rot = int(rot_match.group(1))
             conf = float(conf_match.group(1)) if conf_match else 0.0
             if conf >= 1.5 and rot in (0, 90, 180, 270):
+                if rot == 180:
+                    # Cross-check 180° OSD flips against 0° (prevents blurred Indic scripts from flipping upside-down)
+                    s0, w0, a0 = _score_orientation_candidate(image)
+                    cand180 = image.rotate(180, expand=True)
+                    s180, w180, a180 = _score_orientation_candidate(cand180)
+                    if s180 > s0 * 1.15 and a180 >= a0 * 0.90:
+                        return cand180, 180
+                    return image, 0
                 if rot != 0:
                     corrected = image.rotate(360 - rot, expand=True)
                     return corrected, rot
@@ -312,13 +320,66 @@ def preprocess_image_pipeline(image: Image.Image) -> Tuple[Image.Image, float, i
     min_val, max_val = float(np.min(arr)), float(np.max(arr))
     contrast_range = max_val - min_val
 
+    # Estimate edge sharpness via finite-difference Laplacian variance to catch defocused scans
+    lap = (
+        arr[:-2, 1:-1] + arr[2:, 1:-1] + arr[1:-1, :-2] + arr[1:-1, 2:]
+        - 4.0 * arr[1:-1, 1:-1]
+    )
+    lap_var = float(np.var(lap)) if lap.size > 0 else 500.0
+
+    # Suppress long continuous table border lines without damaging ordinary paragraphs:
+    # - Always mask long vertical lines (>25% page height), which never collide with Devanagari shirorekhas.
+    # - Mask horizontal lines (>30% page width) ONLY when intersecting vertical+horizontal grid lines
+    #   confirm a genuine bordered table (>=4 intersections), leaving ordinary paragraphs untouched.
+    work_img = rescaled
+    try:
+        import cv2
+        gray_u8 = np.array(work_img.convert("L"), dtype=np.uint8)
+        _, inv_bin = cv2.threshold(gray_u8, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+        v_klen = max(40, int(work_img.height * 0.15))
+        h_klen = max(40, int(work_img.width * 0.30))
+        v_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (1, v_klen))
+        h_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (h_klen, 1))
+        v_lines = cv2.morphologyEx(inv_bin, cv2.MORPH_OPEN, v_kernel, iterations=1)
+        h_lines = cv2.morphologyEx(inv_bin, cv2.MORPH_OPEN, h_kernel, iterations=1)
+        intersections = cv2.bitwise_and(
+            cv2.dilate(v_lines, np.ones((3, 3), np.uint8), iterations=1),
+            cv2.dilate(h_lines, np.ones((3, 3), np.uint8), iterations=1),
+        )
+        has_bordered_table = (
+            np.count_nonzero(v_lines) > 50
+            and np.count_nonzero(h_lines) > 50
+            and np.count_nonzero(intersections) >= 4
+        )
+        if has_bordered_table:
+            grid_mask = cv2.bitwise_or(
+                cv2.dilate(v_lines, np.ones((3, 3), np.uint8), iterations=1),
+                cv2.dilate(h_lines, np.ones((3, 3), np.uint8), iterations=1),
+            )
+            rgb_arr = np.array(work_img.convert("RGB"), dtype=np.uint8)
+            rgb_arr[grid_mask > 0] = 255
+            work_img = Image.fromarray(rgb_arr)
+        else:
+            v_long_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(40, int(work_img.height * 0.25))))
+            v_long = cv2.morphologyEx(inv_bin, cv2.MORPH_OPEN, v_long_kernel, iterations=1)
+            if np.count_nonzero(v_long) > 50:
+                v_long = cv2.dilate(v_long, np.ones((1, 3), np.uint8), iterations=1)
+                rgb_arr = np.array(work_img.convert("RGB"), dtype=np.uint8)
+                rgb_arr[v_long > 0] = 255
+                work_img = Image.fromarray(rgb_arr)
+    except Exception:
+        pass
+
     if contrast_range < 75.0:
-        denoised = rescaled.filter(ImageFilter.MedianFilter(size=3))
+        denoised = work_img.filter(ImageFilter.MedianFilter(size=3))
         stretched = ImageOps.autocontrast(denoised, cutoff=1.5)
+    elif lap_var < 25.0:
+        sharpened = work_img.filter(ImageFilter.UnsharpMask(radius=1.5, percent=120, threshold=3))
+        stretched = ImageOps.autocontrast(sharpened, cutoff=0.3)
     elif min_val > 40.0 or max_val < 215.0:
-        stretched = ImageOps.autocontrast(rescaled, cutoff=0.5)
+        stretched = ImageOps.autocontrast(work_img, cutoff=0.5)
     else:
-        stretched = ImageOps.autocontrast(rescaled, cutoff=0.1)
+        stretched = ImageOps.autocontrast(work_img, cutoff=0.1)
 
     stretched.info["dpi"] = (300, 300)
     return stretched, angle, rot
@@ -1297,6 +1358,20 @@ def fused_multilingual_tesseract(
             elif e_txt in ["II", "(ii)", "II—Section", "IIl—Section", "II—"]:
                 chosen_txt = e_txt
                 chosen_conf = e_conf
+            # Pure ASCII URLs/emails/acronyms where regional Pass 1 had low confidence or non-Devanagari garble
+            elif (
+                re.match(r"^(?:https?://|www\.|[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,})", e_txt)
+                and e_conf >= 60
+            ):
+                chosen_txt = e_txt
+                chosen_conf = e_conf
+            elif (
+                re.match(r"^[A-Za-z][A-Za-z0-9\-/\.\(\)]{1,}$", e_txt)
+                and e_conf >= 75
+                and (e_conf > h_conf + 10 or h_conf < 65)
+            ):
+                chosen_txt = e_txt
+                chosen_conf = e_conf
 
         fused_tokens.append({
             "text": chosen_txt,
@@ -1315,10 +1390,32 @@ def fused_multilingual_tesseract(
             lines_map[lid] = []
         lines_map[lid].append(tok)
 
+    # Rescue isolated low-confidence Latin intrusions (e.g. 'leh', 'Bar', 'Sl') inside predominantly Devanagari lines
+    if "hin" in chosen_lang and "hin" in get_available_tesseract_languages():
+        for lid, toks in lines_map.items():
+            deva_count = sum(1 for t in toks if re.search(r"[\u0900-\u097F]", t["text"]))
+            if deva_count >= 2:
+                for t in toks:
+                    if re.match(r"^[A-Za-z]{2,4}$", t["text"]) and t["conf"] < 75:
+                        pad = 6
+                        x1 = max(0, t["left"] - pad)
+                        y1 = max(0, t["top"] - pad)
+                        x2 = min(processed_img.width, t["right"] + pad)
+                        y2 = min(processed_img.height, t["bottom"] + pad)
+                        if x2 > x1 + 4 and y2 > y1 + 4:
+                            try:
+                                crop = processed_img.crop((x1, y1, x2, y2))
+                                hin_tok = pytesseract.image_to_string(crop, lang="hin", config="--psm 7").strip()
+                                if hin_tok and re.search(r"[\u0900-\u097F]", hin_tok):
+                                    t["text"] = hin_tok
+                            except Exception:
+                                pass
+
     raw_lines = []
-    # Unicode ranges covering all 22 Indian Scheduled Languages + Perso-Arabic + Ol Chiki + Meetei Mayek
+    # Strip only genuine repeated divider rule noise (4+ identical dashes/underscores/equals/dots or 3+ tildes/stars),
+    # never normal punctuation like " – " (space + en-dash + space) that precedes URLs or dates.
     indic_strip_pattern = re.compile(
-        r"([A-Za-z0-9/_\-\(\)\u0900-\u0D7F\u1C50-\u1C7F\uABC0-\uABFF\uAAE0-\uAAFF\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]+)[\s\-—_\.=~+*]{3,}(?:[A-Za-z0-9\u0900-\u0D7F\u1C50-\u1C7F\uABC0-\uABFF\uAAE0-\uAAFF\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF\W_]+)?$"
+        r"([A-Za-z0-9/_\-\(\)\u0900-\u0D7F\u1C50-\u1C7F\uABC0-\uABFF\uAAE0-\uAAFF\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]+)\s*(?:-{4,}|—{3,}|_{4,}|={4,}|\.{4,}|~{3,}|\+{3,}|\*{3,})\s*(?:[\W_]+)?$"
     )
     for lid in sorted(lines_map.keys()):
         sorted_words = sorted(lines_map[lid], key=lambda x: x["left"])
@@ -1418,11 +1515,12 @@ class TesseractOCREngine(BaseOCREngine):
             detected_lang_meta = detect_image_language(image)
             target_lang = get_ocr_language_for_detection(detected_lang_meta)
 
-        # Normalize ISO-639-1 / 639-2 codes to Tesseract codes if passed directly (e.g. 'hi' -> 'hin')
+        # Normalize 1:1 ISO-639-1 / 639-2 codes to Tesseract traineddata codes.
+        # Script-adapter languages (brx, doi, kok, mai, ks, mni) are intentionally kept as-is
+        # if their dedicated traineddata is absent so fallback routing emits an explicit warning.
         iso_to_tess = {
-            "en": "eng", "hi": "hin", "as": "asm", "bn": "ben", "brx": "hin",
-            "doi": "hin", "gu": "guj", "kn": "kan", "ks": "urd", "kok": "mar",
-            "mai": "hin", "ml": "mal", "mni": "ben", "mr": "mar", "ne": "nep",
+            "en": "eng", "hi": "hin", "as": "asm", "bn": "ben",
+            "gu": "guj", "kn": "kan", "ml": "mal", "mr": "mar", "ne": "nep",
             "or": "ori", "pa": "pan", "sa": "san", "sat": "sat", "sd": "snd",
             "ta": "tam", "te": "tel", "ur": "urd"
         }
@@ -1537,6 +1635,32 @@ class TesseractOCREngine(BaseOCREngine):
                         )
 
             if not valid_parts:
+                known_non_indian = {
+                    "fra", "fre", "deu", "ger", "spa", "ita", "por", "rus", "ara",
+                    "chi_sim", "chi_tra", "jpn", "kor", "nld", "pol", "tur", "vie",
+                    "tha", "heb", "fas", "fr", "de", "es", "it", "pt", "ru", "ar",
+                    "zh", "ja", "ko",
+                }
+                if any(p.lower() in known_non_indian for p in parts):
+                    return OCRResult(
+                        extracted_text="",
+                        confidence_score=0.0,
+                        languages_used=target_lang,
+                        line_count=0,
+                        char_count=0,
+                        is_preprocessed=apply_preprocessing,
+                        is_uncertain=True,
+                        uncertainty_reason=f"Requested OCR language pack '{target_lang}' is not installed in Tesseract.",
+                        engine_used="tesseract",
+                        error=(
+                            f"Requested OCR language pack '{target_lang}' is not installed in Tesseract. "
+                            f"SochnaSetu AI will not silently substitute English for an unavailable language model. "
+                            f"To enable recognition, place the corresponding '.traineddata' file in assets/tessdata/."
+                        ),
+                        detected_language=detected_lang_meta.detected_language if detected_lang_meta else None,
+                        language_confidence=detected_lang_meta.confidence if detected_lang_meta else None,
+                        is_mixed_language=detected_lang_meta.is_mixed if detected_lang_meta else None,
+                    )
                 chosen_lang = "eng" if "eng" in available_langs else available_langs[0]
                 warning_msg = f"Requested language '{target_lang}' is not installed in Tesseract. Fell back to '{chosen_lang}'."
             else:
@@ -1824,7 +1948,13 @@ class RapidOCREngine(BaseOCREngine):
                         })
 
             raw_text = "\n".join(lines)
-            cleaned_text = normalize_intra_numeral_spaces(repair_common_ocr_artifacts(raw_text))
+            # Restore missing word boundaries common in RapidOCR Latin output
+            spaced_text = re.sub(r"([a-z])([A-Z])", r"\1 \2", raw_text)
+            spaced_text = re.sub(r"([,:;])(\S)", r"\1 \2", spaced_text)
+            spaced_text = re.sub(r"\b(Rs\.?|INR)(\d)", r"\1 \2", spaced_text)
+            spaced_text = re.sub(r"([A-Za-z])(\d{2,})", r"\1 \2", spaced_text)
+            spaced_text = re.sub(r"(\d)([A-Za-z]{3,})", r"\1 \2", spaced_text)
+            cleaned_text = normalize_intra_numeral_spaces(repair_common_ocr_artifacts(spaced_text))
             avg_conf = (sum(scores) / len(scores)) if scores else 0.0
 
             return OCRResult(
@@ -2044,10 +2174,16 @@ def extract_text_from_image(
     target_lang: str = "auto",
     apply_preprocessing: bool = True,
     engine_name: Optional[str] = None,
+    page_number: int = 1,
 ) -> OCRResult:
     """
     Main entry point for OCR extraction.
     Delegates to configured OCR engine (defaults to Tesseract with preprocessing).
     """
     engine = get_ocr_engine(engine_name)
-    return engine.extract_text(image, target_lang=target_lang, apply_preprocessing=apply_preprocessing)
+    res = engine.extract_text(image, target_lang=target_lang, apply_preprocessing=apply_preprocessing)
+    if page_number != 1 and getattr(res, "uncertain_spans", None):
+        for span in res.uncertain_spans:
+            if isinstance(span, dict):
+                span["page_number"] = page_number
+    return res

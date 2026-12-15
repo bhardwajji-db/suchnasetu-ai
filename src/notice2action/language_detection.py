@@ -475,6 +475,14 @@ def detect_image_language(image) -> LanguageDetectionResult:
     if config.tessdata_dir and Path(config.tessdata_dir).is_dir():
         os.environ["TESSDATA_PREFIX"] = str(Path(config.tessdata_dir).resolve())
 
+    # 0. Normalize uneven cast shadows/lighting before OSD and fast sampling
+    # (Prevents shadowed Dravidian/Kannada scans from being misclassified as Urdu/Arabic)
+    try:
+        from notice2action.ocr import normalize_illumination_gradient
+        detect_img, _ = normalize_illumination_gradient(image)
+    except Exception:
+        detect_img = image
+
     # 1. Quick OSD check for script classification
     osd_script = None
     osd_to_lang = {
@@ -486,6 +494,9 @@ def detect_image_language(image) -> LanguageDetectionResult:
         "malayalam": "ml",
         "gujarati": "gu",
         "gurmukhi": "pa",
+        "oriya": "or",
+        "odia": "or",
+        "ol_chiki": "sat",
         "arabic": "ur",
         "latin": "en",
     }
@@ -498,12 +509,14 @@ def detect_image_language(image) -> LanguageDetectionResult:
         "malayalam": "mal",
         "gujarati": "guj",
         "gurmukhi": "pan",
+        "oriya": "ori",
+        "odia": "ori",
         "arabic": "urd",
     }
     try:
-        w, h = image.size
+        w, h = detect_img.size
         scale = min(1.0, 1000.0 / max(w, h))
-        osd_img = image.resize((int(w * scale), int(h * scale)), PILImage.Resampling.BILINEAR) if scale < 1.0 else image
+        osd_img = detect_img.resize((int(w * scale), int(h * scale)), PILImage.Resampling.BILINEAR) if scale < 1.0 else detect_img
         osd_text = pytesseract.image_to_osd(osd_img)
         sm = re.search(r"Script:\s*([A-Za-z]+)", osd_text)
         if sm:
@@ -516,9 +529,9 @@ def detect_image_language(image) -> LanguageDetectionResult:
     # If OSD detected a recognized Indic script, prioritize Tesseract with that script + English
     if osd_script and osd_script in osd_to_tess:
         try:
-            w, h = image.size
+            w, h = detect_img.size
             scale = min(1.0, 1400.0 / max(w, h))
-            sample_img = image.resize((int(w * scale), int(h * scale)), PILImage.Resampling.BILINEAR) if scale < 1.0 else image
+            sample_img = detect_img.resize((int(w * scale), int(h * scale)), PILImage.Resampling.BILINEAR) if scale < 1.0 else detect_img
             sample_text = pytesseract.image_to_string(sample_img, lang=f"{osd_to_tess[osd_script]}+eng")
         except Exception:
             pass
@@ -531,9 +544,9 @@ def detect_image_language(image) -> LanguageDetectionResult:
             sample_candidates = ["eng", "hin", "ben", "tam", "tel", "guj", "kan", "mal", "ori", "pan"]
             installed_sample = [c for c in sample_candidates if c in avail]
             if installed_sample:
-                w, h = image.size
+                w, h = detect_img.size
                 scale = min(1.0, 1200.0 / max(w, h))
-                sample_img = image.resize((int(w * scale), int(h * scale)), PILImage.Resampling.BILINEAR) if scale < 1.0 else image
+                sample_img = detect_img.resize((int(w * scale), int(h * scale)), PILImage.Resampling.BILINEAR) if scale < 1.0 else detect_img
                 sample_text = pytesseract.image_to_string(sample_img, lang="+".join(installed_sample))
         except Exception:
             pass

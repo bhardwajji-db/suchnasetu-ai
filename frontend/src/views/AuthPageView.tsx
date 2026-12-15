@@ -36,9 +36,9 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
   const [mode, setMode] = useState<'login' | 'signup'>(initialMode);
   const [email, setEmail] = useState(() => {
     try {
-      return localStorage.getItem('suchnasetu_last_email') || 'diwakarbhardwaj477@gmail.com';
+      return localStorage.getItem('suchnasetu_last_email') || '';
     } catch {
-      return 'diwakarbhardwaj477@gmail.com';
+      return '';
     }
   });
   const [password, setPassword] = useState('');
@@ -92,7 +92,11 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
       if (res.user) {
         setCurrentUser(res.user);
         try {
-          localStorage.setItem('suchnasetu_last_email', cleanEmail);
+          if (rememberMe) {
+            localStorage.setItem('suchnasetu_last_email', cleanEmail);
+          } else {
+            localStorage.removeItem('suchnasetu_last_email');
+          }
         } catch {
           // ignore
         }
@@ -247,6 +251,7 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
               aria-selected={mode === 'login'}
               onClick={() => {
                 setMode('login');
+                setPassword('');
                 setError(null);
                 setSuccessNotice(null);
               }}
@@ -265,6 +270,7 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
               aria-selected={mode === 'signup'}
               onClick={() => {
                 setMode('signup');
+                setPassword('');
                 setError(null);
                 setSuccessNotice(null);
               }}

@@ -434,6 +434,10 @@ class CompareNoticesRequest(BaseModel):
     target_text: Optional[str] = None
     target_language: str = "en"
     output_language: Optional[str] = None
+    external_ai_consent: bool = Field(
+        default=False,
+        description="Explicit user consent to send notice content to an external AI provider.",
+    )
 
 
 # =========================================================
@@ -539,6 +543,10 @@ class EvaluateEligibilityRequest(BaseModel):
     applicant_profile: ApplicantProfile
     target_language: str = "en"
     output_language: Optional[str] = None
+    external_ai_consent: bool = Field(
+        default=False,
+        description="Explicit user consent to send notice content to an external AI provider.",
+    )
 
 
 # =========================================================

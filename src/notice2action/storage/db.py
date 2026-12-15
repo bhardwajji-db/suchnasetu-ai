@@ -34,6 +34,8 @@ from __future__ import annotations
 
 import os
 
+import logging
+
 import json
 
 import time
@@ -52,6 +54,8 @@ from dataclasses import dataclass, field, asdict
 
 from typing import Dict, Any, List, Optional, Tuple
 
+logger = logging.getLogger("notice2action.storage.db")
+
 
 
 from notice2action.config import PROJECT_ROOT
@@ -64,7 +68,7 @@ DEFAULT_DB_PATH = Path(os.getenv("DATABASE_PATH", str(PROJECT_ROOT / "data" / "s
 
 DEFAULT_UPLOADS_DIR = Path(os.getenv("UPLOADS_DIR", str(PROJECT_ROOT / "data" / "uploads")))
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 
 
@@ -251,20 +255,51 @@ class DatabaseManager:
                 pass
             self._local.conn = None
 
-    def backup_to_remote_storage(self) -> bool:
-        """Triggers an atomic backup to R2/S3 if remote storage is configured."""
+    def backup_to_remote_storage(self, force: bool = False) -> bool:
+        """Triggers a serialized, throttled atomic backup to R2/S3 if remote storage is configured."""
         try:
             from notice2action.storage.storage_sync import storage_sync
-            return storage_sync.backup_database(self.db_path)
+            return storage_sync.backup_database_throttled(self.db_path, force=force)
         except Exception:
             return False
 
-    def restore_from_remote_storage(self) -> bool:
-        """Triggers a restore from R2/S3 if remote storage is configured."""
+    def restore_from_remote_storage(self, force: bool = False) -> bool:
+        """Triggers an integrity-verified atomic restore from R2/S3.
+        Refuses to overwrite an existing valid local SQLite database unless force=True."""
         try:
             from notice2action.storage.storage_sync import storage_sync
-            return storage_sync.download_file("suchnasetu.db", self.db_path)
+            if not storage_sync.is_configured:
+                return False
+            if (
+                not force
+                and self.db_path.is_file()
+                and self.db_path.stat().st_size > 0
+                and storage_sync._verify_sqlite_integrity(self.db_path)
+            ):
+                logger.info("Local database is valid; refusing to overwrite with remote snapshot (use force=True).")
+                return False
+            return storage_sync.download_file("suchnasetu.db", self.db_path, verify_sqlite=True)
         except Exception:
+            return False
+
+    def ensure_local_file(self, local_path: Path, expected_sha256: Optional[str] = None) -> bool:
+        """Ensures an uploaded file exists locally, restoring from R2 with SHA-256 verification if missing.
+        Never deletes local originals and restricts restores to self.uploads_dir."""
+        target = Path(local_path)
+        if target.is_file():
+            return True
+        try:
+            uploads_root = self.uploads_dir.resolve()
+            resolved = target.resolve()
+            if uploads_root not in resolved.parents:
+                return False
+            from notice2action.storage.storage_sync import storage_sync
+            if not storage_sync.is_configured:
+                return False
+            remote_key = f"uploads/{resolved.name}"
+            return storage_sync.download_file(remote_key, resolved, expected_sha256=expected_sha256)
+        except Exception as exc:
+            logger.warning("Failed to restore uploaded file %s from R2: %s", target.name, exc)
             return False
 
     def get_connection(self) -> sqlite3.Connection:
@@ -427,6 +462,35 @@ class DatabaseManager:
                         CREATE INDEX IF NOT EXISTS idx_analyses_doc ON analyses(document_id);
 
                         CREATE INDEX IF NOT EXISTS idx_analyses_session ON analyses(session_id);
+
+                        CREATE TABLE IF NOT EXISTS ocr_test_records (
+                            id TEXT PRIMARY KEY,
+                            document_id TEXT REFERENCES documents(id) ON DELETE SET NULL,
+                            analysis_id TEXT REFERENCES analyses(id) ON DELETE SET NULL,
+                            original_filename TEXT NOT NULL,
+                            archive_path TEXT,
+                            file_hash TEXT,
+                            file_size_bytes INTEGER DEFAULT 0,
+                            mime_type TEXT DEFAULT 'application/octet-stream',
+                            selected_language TEXT DEFAULT 'auto',
+                            detected_language TEXT DEFAULT 'en',
+                            language_confidence REAL DEFAULT 1.0,
+                            ocr_engine TEXT,
+                            model_used TEXT,
+                            processing_time_ms REAL,
+                            analysis_duration_s REAL,
+                            status TEXT NOT NULL DEFAULT 'ingested',
+                            error_message TEXT,
+                            testing_batch TEXT NOT NULL DEFAULT 'ui_manual',
+                            evaluation_result_json TEXT,
+                            created_at REAL NOT NULL,
+                            updated_at REAL NOT NULL
+                        );
+
+                        CREATE INDEX IF NOT EXISTS idx_ocr_test_doc ON ocr_test_records(document_id);
+                        CREATE INDEX IF NOT EXISTS idx_ocr_test_lang ON ocr_test_records(detected_language);
+                        CREATE INDEX IF NOT EXISTS idx_ocr_test_batch ON ocr_test_records(testing_batch);
+                        CREATE INDEX IF NOT EXISTS idx_ocr_test_hash ON ocr_test_records(file_hash);
 
 
 
@@ -859,6 +923,53 @@ class DatabaseManager:
                         """
                     )
 
+                if 7 not in applied_versions:
+                    conn.executescript(
+                        """
+                        CREATE TABLE IF NOT EXISTS ocr_test_records (
+                            id TEXT PRIMARY KEY,
+                            document_id TEXT REFERENCES documents(id) ON DELETE SET NULL,
+                            analysis_id TEXT REFERENCES analyses(id) ON DELETE SET NULL,
+                            original_filename TEXT NOT NULL,
+                            archive_path TEXT,
+                            file_hash TEXT,
+                            file_size_bytes INTEGER DEFAULT 0,
+                            mime_type TEXT DEFAULT 'application/octet-stream',
+                            selected_language TEXT DEFAULT 'auto',
+                            detected_language TEXT DEFAULT 'en',
+                            language_confidence REAL DEFAULT 1.0,
+                            ocr_engine TEXT,
+                            model_used TEXT,
+                            processing_time_ms REAL,
+                            analysis_duration_s REAL,
+                            status TEXT NOT NULL DEFAULT 'ingested',
+                            error_message TEXT,
+                            testing_batch TEXT NOT NULL DEFAULT 'ui_manual',
+                            evaluation_result_json TEXT,
+                            created_at REAL NOT NULL,
+                            updated_at REAL NOT NULL
+                        );
+
+                        CREATE INDEX IF NOT EXISTS idx_ocr_test_doc ON ocr_test_records(document_id);
+                        CREATE INDEX IF NOT EXISTS idx_ocr_test_lang ON ocr_test_records(detected_language);
+                        CREATE INDEX IF NOT EXISTS idx_ocr_test_batch ON ocr_test_records(testing_batch);
+                        CREATE INDEX IF NOT EXISTS idx_ocr_test_hash ON ocr_test_records(file_hash);
+
+                        INSERT INTO schema_migrations (version, applied_at, description)
+                        VALUES (7, strftime('%s', 'now'), 'Add persistent ocr_test_records table for archived test notices and evaluations');
+                        """
+                    )
+
+            # Non-destructive backward-compatible owner_id columns (legacy rows stay NULL)
+            doc_cols = {r[1] for r in conn.execute("PRAGMA table_info(documents)").fetchall()}
+            if "owner_id" not in doc_cols:
+                conn.execute("ALTER TABLE documents ADD COLUMN owner_id TEXT;")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_documents_owner ON documents(owner_id);")
+            ocr_cols = {r[1] for r in conn.execute("PRAGMA table_info(ocr_test_records)").fetchall()}
+            if "owner_id" not in ocr_cols:
+                conn.execute("ALTER TABLE ocr_test_records ADD COLUMN owner_id TEXT;")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_ocr_test_owner ON ocr_test_records(owner_id);")
+
             # Seed demo library notices if available
 
             self.seed_demo_library()
@@ -876,13 +987,66 @@ class DatabaseManager:
 
 
 
-    def store_file(self, content_bytes: bytes, original_filename: str) -> Tuple[Path, str]:
+    def _sync_file_to_remote(
+        self,
+        target_path: Path,
+        safe_filename: str,
+        content_type: str = "application/octet-stream",
+    ) -> bool:
+        """Best-effort R2 upload helper meant to be called OUTSIDE self._lock.
+        Logs structured failure context and never deletes the local original."""
+        remote_key = f"uploads/{safe_filename}"
+        try:
+            from notice2action.storage.storage_sync import storage_sync
+            if not storage_sync.is_configured:
+                return False
+            synced = bool(
+                storage_sync.upload_file(
+                    target_path,
+                    remote_key=remote_key,
+                    content_type=content_type,
+                )
+            )
+            if not synced:
+                logger.warning(
+                    "R2 sync failed for uploaded file %s (local copy preserved)",
+                    safe_filename,
+                    extra={
+                        "event": "r2_upload_sync_failed",
+                        "r2_sync_status": "failed",
+                        "remote_key": remote_key,
+                        "local_file": safe_filename,
+                    },
+                )
+            return synced
+        except Exception as exc:
+            logger.warning(
+                "R2 sync exception for uploaded file %s (local copy preserved): %s",
+                safe_filename,
+                exc,
+                extra={
+                    "event": "r2_upload_sync_error",
+                    "r2_sync_status": "error",
+                    "remote_key": remote_key,
+                    "local_file": safe_filename,
+                    "error": str(exc),
+                },
+            )
+            return False
+
+    def store_file(
+        self,
+        content_bytes: bytes,
+        original_filename: str,
+        sync_remote: bool = True,
+        content_type: str = "application/octet-stream",
+    ) -> Tuple[Path, str]:
 
         """
 
-        Stores binary document bytes safely in managed directory named by SHA-256.
+        Stores binary document bytes atomically in managed directory named by SHA-256.
 
-        Prevents path traversal and filename collisions.
+        Prevents path traversal, partial writes, and filename collisions.
 
         """
 
@@ -898,7 +1062,21 @@ class DatabaseManager:
 
         target_path = self.uploads_dir / safe_filename
 
-        target_path.write_bytes(content_bytes)
+        # Atomic temp-file write + os.replace so concurrent writes never corrupt files
+        tmp_path = self.uploads_dir / f".{safe_filename}.{uuid.uuid4().hex[:8]}.tmp"
+        try:
+            tmp_path.write_bytes(content_bytes)
+            os.replace(str(tmp_path), str(target_path))
+        except Exception:
+            try:
+                if tmp_path.exists():
+                    tmp_path.unlink()
+            except Exception:
+                pass
+            raise
+
+        if sync_remote:
+            self._sync_file_to_remote(target_path, safe_filename, content_type=content_type)
 
         return target_path, file_hash
 
@@ -938,76 +1116,58 @@ class DatabaseManager:
 
         doc_id: Optional[str] = None,
 
+        owner_id: Optional[str] = None,
+
     ) -> DocumentRecord:
 
-        """Saves a document and its raw extracted text persistently."""
+        """Saves a document and its raw extracted text persistently.
+
+        Local file writes and remote R2 sync run strictly OUTSIDE self._lock so
+        slow or failing network uploads never block SQLite operations.
+        """
+
+        doc_id = doc_id or str(uuid.uuid4())
+        stored_path: Optional[Path] = None
+        stored_path_str: Optional[str] = None
+
+        if content_bytes is not None:
+            stored_path, f_hash = self.store_file(
+                content_bytes,
+                filename,
+                sync_remote=False,
+                content_type=mime_type,
+            )
+            try:
+                stored_path_str = str(stored_path.relative_to(PROJECT_ROOT))
+            except Exception:
+                stored_path_str = str(stored_path)
+            file_size = len(content_bytes)
+        else:
+            raw_bytes = raw_text.encode("utf-8")
+            f_hash = hashlib.sha256(raw_bytes).hexdigest()
+            file_size = len(raw_bytes)
+
+        now = time.time()
+
+        record = DocumentRecord(
+            id=doc_id,
+            filename=filename,
+            file_path=stored_path_str,
+            file_hash=f_hash,
+            file_size_bytes=file_size,
+            mime_type=mime_type,
+            source_language=source_language,
+            detected_language=detected_language,
+            language_confidence=language_confidence,
+            is_mixed_language=is_mixed_language,
+            raw_text=raw_text,
+            ocr_confidence=ocr_confidence,
+            ocr_engine=ocr_engine,
+            created_at=now,
+            updated_at=now,
+        )
 
         with self._lock:
-
-            doc_id = doc_id or str(uuid.uuid4())
-
-            stored_path_str = None
-
-            if content_bytes is not None:
-
-                path, f_hash = self.store_file(content_bytes, filename)
-
-                try:
-
-                    stored_path_str = str(path.relative_to(PROJECT_ROOT))
-
-                except Exception:
-
-                    stored_path_str = str(path)
-
-                file_size = len(content_bytes)
-
-            else:
-
-                f_hash = hashlib.sha256(raw_text.encode("utf-8")).hexdigest()
-
-                file_size = len(raw_text.encode("utf-8"))
-
-
-
-            now = time.time()
-
-            record = DocumentRecord(
-
-                id=doc_id,
-
-                filename=filename,
-
-                file_path=stored_path_str,
-
-                file_hash=f_hash,
-
-                file_size_bytes=file_size,
-
-                mime_type=mime_type,
-
-                source_language=source_language,
-
-                detected_language=detected_language,
-
-                language_confidence=language_confidence,
-
-                is_mixed_language=is_mixed_language,
-
-                raw_text=raw_text,
-
-                ocr_confidence=ocr_confidence,
-
-                ocr_engine=ocr_engine,
-
-                created_at=now,
-
-                updated_at=now,
-
-            )
-
-
-
             conn = self.get_connection()
 
             with conn:
@@ -1024,9 +1184,9 @@ class DatabaseManager:
 
                         is_mixed_language, raw_text, ocr_confidence, ocr_engine,
 
-                        created_at, updated_at
+                        created_at, updated_at, owner_id
 
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 
                     ON CONFLICT(id) DO UPDATE SET
 
@@ -1044,7 +1204,9 @@ class DatabaseManager:
 
                         ocr_confidence=excluded.ocr_confidence,
 
-                        updated_at=excluded.updated_at;
+                        updated_at=excluded.updated_at,
+
+                        owner_id=COALESCE(documents.owner_id, excluded.owner_id);
 
                     """,
 
@@ -1080,11 +1242,17 @@ class DatabaseManager:
 
                         record.updated_at,
 
+                        owner_id,
+
                     ),
 
                 )
 
-            return record
+        # Remote R2 upload executes strictly after releasing self._lock.
+        if stored_path is not None:
+            self._sync_file_to_remote(stored_path, stored_path.name, content_type=mime_type)
+
+        return record
 
     def update_document_text(self, doc_id: str, raw_text: str) -> bool:
         """Updates the raw_text and updated_at timestamp of an existing document."""
@@ -2044,10 +2212,11 @@ class DatabaseManager:
 
     def _ensure_default_citizen(self) -> None:
         """
-        Ensures the single default citizen user (diwakarbhardwaj477@gmail.com)
-        is permanently established in SQLite with verified status and Argon2id hash.
-        This guarantees the user can always log in without setup friction.
+        Ensures the local development default citizen user exists in non-production environments only.
+        Disabled in APP_ENV=production to prevent seeding hardcoded credentials.
         """
+        if os.getenv("APP_ENV", "development").lower() == "production":
+            return
         email = "diwakarbhardwaj477@gmail.com"
         name = "Diwakar Bhardwaj"
         raw_password = "Diwakar@123"
@@ -3033,8 +3202,14 @@ class DatabaseManager:
                 if not row:
                     return None
                 corr = corrected_text if corrected_text is not None else row["corrected_text"]
-                if status == "verified" and not corr and row["suggested_text"]:
-                    corr = row["suggested_text"]
+                if status == "verified" and not corr:
+                    fallback_text = (
+                        row["suggested_text"]
+                        if "suggested_text" in row.keys() and row["suggested_text"]
+                        else row["original_text"]
+                    )
+                    if fallback_text:
+                        corr = fallback_text
                 conn.execute(
                     """
                     UPDATE human_review_items
@@ -3136,6 +3311,333 @@ class DatabaseManager:
         except Exception:
             pass
         return stats
+
+    def archive_test_file(
+        self,
+        content_bytes: bytes,
+        filename: str,
+        language: str = "en",
+        batch: str = "ui_manual",
+    ) -> Tuple[str, str]:
+        """
+        Permanently archives an uploaded PDF/image into an organized local directory:
+        <db_dir>/ocr_test_archive/<lang>/<batch>/<sha16>_<safe_filename>.
+        Never overwrites or deletes existing archived files.
+        Returns (relative_or_abs_path_str, sha256_hex).
+        """
+        import re as _re
+
+        file_hash = hashlib.sha256(content_bytes).hexdigest()
+        safe_lang = _re.sub(r"[^a-zA-Z0-9_-]", "_", (language or "unknown").strip().lower()) or "unknown"
+        safe_batch = _re.sub(r"[^a-zA-Z0-9_-]", "_", (batch or "ui_manual").strip().lower()) or "ui_manual"
+        base_name = Path(filename or "notice.bin").name
+        safe_name = _re.sub(r"[^a-zA-Z0-9._-]", "_", base_name) or "notice.bin"
+        if len(safe_name) > 100:
+            stem = Path(safe_name).stem[:80]
+            ext = Path(safe_name).suffix[:16]
+            safe_name = f"{stem}{ext}"
+
+        archive_root = self.db_path.parent / "ocr_test_archive" / safe_lang / safe_batch
+        archive_root.mkdir(parents=True, exist_ok=True)
+        target = archive_root / f"{file_hash[:16]}_{safe_name}"
+        if not target.exists():
+            target.write_bytes(content_bytes)
+        return str(target), file_hash
+
+    def upsert_ocr_test_record(
+        self,
+        *,
+        document_id: Optional[str] = None,
+        analysis_id: Optional[str] = None,
+        original_filename: str = "notice.bin",
+        archive_path: Optional[str] = None,
+        file_hash: Optional[str] = None,
+        file_size_bytes: int = 0,
+        mime_type: str = "application/octet-stream",
+        selected_language: str = "auto",
+        detected_language: str = "en",
+        language_confidence: float = 1.0,
+        ocr_engine: Optional[str] = None,
+        model_used: Optional[str] = None,
+        processing_time_ms: Optional[float] = None,
+        analysis_duration_s: Optional[float] = None,
+        status: str = "ingested",
+        error_message: Optional[str] = None,
+        testing_batch: str = "ui_manual",
+        evaluation_result: Optional[Dict[str, Any]] = None,
+        record_id: Optional[str] = None,
+        owner_id: Optional[str] = None,
+    ) -> str:
+        """Creates or updates a persistent OCR test archive record linked to documents and analyses."""
+        with self._lock:
+            conn = self.get_connection()
+            now = time.time()
+            existing_id = record_id
+            if not existing_id and document_id:
+                row = conn.execute(
+                    "SELECT id FROM ocr_test_records WHERE document_id = ? ORDER BY created_at DESC LIMIT 1",
+                    (document_id,),
+                ).fetchone()
+                if row:
+                    existing_id = row["id"]
+
+            eval_json = json.dumps(evaluation_result, ensure_ascii=False) if evaluation_result is not None else None
+            with conn:
+                if existing_id:
+                    conn.execute(
+                        """
+                        UPDATE ocr_test_records
+                        SET analysis_id = COALESCE(?, analysis_id),
+                            archive_path = COALESCE(?, archive_path),
+                            file_hash = COALESCE(?, file_hash),
+                            file_size_bytes = CASE WHEN ? > 0 THEN ? ELSE file_size_bytes END,
+                            selected_language = COALESCE(NULLIF(?, ''), selected_language),
+                            detected_language = COALESCE(NULLIF(?, ''), detected_language),
+                            language_confidence = COALESCE(?, language_confidence),
+                            ocr_engine = COALESCE(?, ocr_engine),
+                            model_used = COALESCE(?, model_used),
+                            processing_time_ms = COALESCE(?, processing_time_ms),
+                            analysis_duration_s = COALESCE(?, analysis_duration_s),
+                            status = ?,
+                            error_message = COALESCE(?, error_message),
+                            testing_batch = COALESCE(NULLIF(?, ''), testing_batch),
+                            evaluation_result_json = COALESCE(?, evaluation_result_json),
+                            owner_id = COALESCE(owner_id, ?),
+                            updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            analysis_id,
+                            archive_path,
+                            file_hash,
+                            file_size_bytes,
+                            file_size_bytes,
+                            selected_language,
+                            detected_language,
+                            language_confidence,
+                            ocr_engine,
+                            model_used,
+                            processing_time_ms,
+                            analysis_duration_s,
+                            status,
+                            error_message,
+                            testing_batch,
+                            eval_json,
+                            owner_id,
+                            now,
+                            existing_id,
+                        ),
+                    )
+                    return existing_id
+                else:
+                    rec_id = str(uuid.uuid4())
+                    conn.execute(
+                        """
+                        INSERT INTO ocr_test_records (
+                            id, document_id, analysis_id, original_filename, archive_path,
+                            file_hash, file_size_bytes, mime_type, selected_language,
+                            detected_language, language_confidence, ocr_engine, model_used,
+                            processing_time_ms, analysis_duration_s, status, error_message,
+                            testing_batch, evaluation_result_json, owner_id, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            rec_id,
+                            document_id,
+                            analysis_id,
+                            original_filename,
+                            archive_path,
+                            file_hash,
+                            file_size_bytes,
+                            mime_type,
+                            selected_language or "auto",
+                            detected_language or "en",
+                            language_confidence,
+                            ocr_engine,
+                            model_used,
+                            processing_time_ms,
+                            analysis_duration_s,
+                            status,
+                            error_message,
+                            testing_batch or "ui_manual",
+                            eval_json,
+                            owner_id,
+                            now,
+                            now,
+                        ),
+                    )
+                    return rec_id
+
+    def document_exists(self, document_id: str) -> bool:
+        """Returns True if a document row exists."""
+        conn = self.get_connection()
+        row = conn.execute("SELECT 1 FROM documents WHERE id = ? LIMIT 1", (document_id,)).fetchone()
+        return bool(row)
+
+    def checklist_item_exists(self, item_id: str) -> bool:
+        """Returns True if a checklist_items row exists."""
+        conn = self.get_connection()
+        row = conn.execute("SELECT 1 FROM checklist_items WHERE id = ? LIMIT 1", (item_id,)).fetchone()
+        return bool(row)
+
+    def get_document_owner(self, document_id: str) -> Optional[str]:
+        """Returns unambiguous owner_id for a document, or None if legacy/ambiguous."""
+        conn = self.get_connection()
+        row = conn.execute("SELECT owner_id FROM documents WHERE id = ? LIMIT 1", (document_id,)).fetchone()
+        if row and row["owner_id"]:
+            return row["owner_id"]
+        saved_rows = conn.execute(
+            "SELECT DISTINCT user_id FROM saved_notices WHERE document_id = ? AND user_id IS NOT NULL",
+            (document_id,),
+        ).fetchall()
+        if len(saved_rows) == 1:
+            return saved_rows[0]["user_id"]
+        if len(saved_rows) == 0:
+            act_rows = conn.execute(
+                "SELECT DISTINCT user_id FROM user_activities WHERE document_id = ? AND user_id IS NOT NULL AND user_id NOT LIKE 'guest_%'",
+                (document_id,),
+            ).fetchall()
+            if len(act_rows) == 1:
+                return act_rows[0]["user_id"]
+        return None
+
+    def backfill_unambiguous_document_owners(self) -> Dict[str, int]:
+        """Safely backfills documents.owner_id ONLY when a single unambiguous non-guest user exists."""
+        conn = self.get_connection()
+        with self._lock:
+            rows = conn.execute("SELECT id FROM documents WHERE owner_id IS NULL").fetchall()
+            backfilled = 0
+            for r in rows:
+                doc_id = r["id"]
+                saved_rows = conn.execute(
+                    "SELECT DISTINCT user_id FROM saved_notices WHERE document_id = ? AND user_id IS NOT NULL",
+                    (doc_id,),
+                ).fetchall()
+                inferred_owner = None
+                if len(saved_rows) == 1:
+                    inferred_owner = saved_rows[0]["user_id"]
+                elif len(saved_rows) == 0:
+                    act_rows = conn.execute(
+                        "SELECT DISTINCT user_id FROM user_activities WHERE document_id = ? AND user_id IS NOT NULL AND user_id NOT LIKE 'guest_%'",
+                        (doc_id,),
+                    ).fetchall()
+                    if len(act_rows) == 1:
+                        inferred_owner = act_rows[0]["user_id"]
+                if inferred_owner:
+                    conn.execute(
+                        "UPDATE documents SET owner_id = ? WHERE id = ? AND owner_id IS NULL",
+                        (inferred_owner, doc_id),
+                    )
+                    backfilled += 1
+            conn.commit()
+            remaining = conn.execute("SELECT count(*) FROM documents WHERE owner_id IS NULL").fetchone()[0]
+            return {"backfilled": backfilled, "remaining_unowned": remaining}
+
+    def get_checklist_item_owner(self, item_id: str) -> Optional[str]:
+        """Returns owner_id for the document linked to a checklist item, if any."""
+        conn = self.get_connection()
+        row = conn.execute("SELECT document_id FROM checklist_items WHERE id = ? LIMIT 1", (item_id,)).fetchone()
+        if row and row["document_id"]:
+            return self.get_document_owner(row["document_id"])
+        return None
+
+    def list_ocr_test_records(
+        self,
+        language: Optional[str] = None,
+        batch: Optional[str] = None,
+        limit: int = 100,
+        offset: int = 0,
+        owner_id: Optional[str] = None,
+        include_all: bool = False,
+    ) -> List[Dict[str, Any]]:
+        """Lists permanently archived OCR test records scoped by ownership and curated demos."""
+        conn = self.get_connection()
+        clauses = []
+        params: List[Any] = []
+        if not include_all:
+            if owner_id:
+                clauses.append("(r.testing_batch = 'language_validation' OR r.owner_id = ?)")
+                params.append(owner_id)
+            else:
+                clauses.append("r.testing_batch = 'language_validation'")
+        if language:
+            clauses.append("(r.detected_language = ? OR r.selected_language = ?)")
+            params.extend([language, language])
+        if batch:
+            clauses.append("r.testing_batch = ?")
+            params.append(batch)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.extend([limit, offset])
+        rows = conn.execute(
+            f"""
+            SELECT r.*, d.raw_text AS ocr_text
+            FROM ocr_test_records r
+            LEFT JOIN documents d ON r.document_id = d.id
+            {where}
+            ORDER BY r.created_at DESC
+            LIMIT ? OFFSET ?
+            """,
+            tuple(params),
+        ).fetchall()
+        out = []
+        for row in rows:
+            item = dict(row)
+            if item.get("evaluation_result_json"):
+                try:
+                    item["evaluation_result"] = json.loads(item["evaluation_result_json"])
+                except Exception:
+                    item["evaluation_result"] = None
+            else:
+                item["evaluation_result"] = None
+            out.append(item)
+        return out
+
+    def get_ocr_test_record(self, record_id: str) -> Optional[Dict[str, Any]]:
+        """Retrieves a single archived OCR test record with full OCR text and linked AI analysis."""
+        conn = self.get_connection()
+        row = conn.execute(
+            """
+            SELECT r.*, d.raw_text AS ocr_text, d.file_path AS document_file_path
+            FROM ocr_test_records r
+            LEFT JOIN documents d ON r.document_id = d.id
+            WHERE r.id = ? OR r.document_id = ?
+            LIMIT 1
+            """,
+            (record_id, record_id),
+        ).fetchone()
+        if not row:
+            return None
+        item = dict(row)
+        if item.get("evaluation_result_json"):
+            try:
+                item["evaluation_result"] = json.loads(item["evaluation_result_json"])
+            except Exception:
+                item["evaluation_result"] = None
+        else:
+            item["evaluation_result"] = None
+
+        analysis_data = None
+        if item.get("analysis_id"):
+            arow = conn.execute("SELECT * FROM analyses WHERE id = ?", (item["analysis_id"],)).fetchone()
+            if arow:
+                analysis_data = dict(arow)
+        elif item.get("document_id"):
+            arow = conn.execute(
+                "SELECT * FROM analyses WHERE document_id = ? ORDER BY created_at DESC LIMIT 1",
+                (item["document_id"],),
+            ).fetchone()
+            if arow:
+                analysis_data = dict(arow)
+
+        if analysis_data:
+            for k in ("structured_notice_json", "six_core_fields_json", "summary_json", "action_checklist_json"):
+                if analysis_data.get(k):
+                    try:
+                        analysis_data[k.replace("_json", "")] = json.loads(analysis_data[k])
+                    except Exception:
+                        pass
+        item["analysis"] = analysis_data
+        return item
 
 
 

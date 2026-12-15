@@ -153,8 +153,28 @@ class AppConfig:
     )
     cors_origin_regex: Optional[str] = field(default_factory=lambda: os.getenv("CORS_ORIGIN_REGEX"))
     cors_allow_pages_dev: bool = field(
-        default_factory=lambda: os.getenv("CORS_ALLOW_PAGES_DEV", "true").lower() in ("true", "1", "yes")
+        default_factory=lambda: os.getenv(
+            "CORS_ALLOW_PAGES_DEV",
+            "false" if os.getenv("APP_ENV", "development").lower() == "production" else "true",
+        ).lower() in ("true", "1", "yes")
     )
+    admin_emails: List[str] = field(
+        default_factory=lambda: [
+            e.strip().lower()
+            for e in os.getenv("ADMIN_EMAILS", "").split(",")
+            if e.strip()
+        ]
+    )
+
+    def validate_production_security(self) -> None:
+        """Fail closed in production if AUTH_SECRET_KEY is missing or uses the insecure dev fallback."""
+        if (self.app_env or "").lower() == "production":
+            insecure_default = "suchnasetu-dev-insecure-secret-key-change-in-production"
+            key = (self.auth_secret_key or "").strip()
+            if not key or key == insecure_default or len(key) < 16:
+                raise RuntimeError(
+                    "SECURITY ERROR: AUTH_SECRET_KEY must be set to a strong (>=16 char) secret in APP_ENV=production."
+                )
     cors_allowed_origins: List[str] = field(
         default_factory=lambda: [
             o.strip()

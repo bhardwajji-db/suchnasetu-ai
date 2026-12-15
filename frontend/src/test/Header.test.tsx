@@ -71,4 +71,19 @@ describe('Header Component', () => {
     expect(document.documentElement.getAttribute('data-theme')).toBe('light');
     expect(document.documentElement.classList.contains('dark')).toBe(false);
   });
+
+  it('keeps brand button non-shrinking and language select bounded to prevent mobile/tablet header overlap', () => {
+    render(
+      <NoticeProvider>
+        <Header />
+      </NoticeProvider>
+    );
+
+    const homeBtn = screen.getByRole('button', { name: /SuchnaSetu/i });
+    expect(homeBtn.className).toContain('shrink-0');
+
+    const langSelect = screen.getByRole('combobox', { name: /Select Website Language/i });
+    expect(langSelect.className).toContain('max-w-[46px]');
+    expect(langSelect.className).toContain('truncate');
+  });
 });

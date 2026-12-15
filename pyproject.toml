@@ -36,6 +36,7 @@ where = ["src"]
 dev = [
     "pytest>=8.0.0",
     "pytest-cov>=5.0.0",
+    "pyyaml>=6.0",
 ]
 
 [tool.pytest.ini_options]
@@ -44,4 +45,10 @@ pythonpath = ["src"]
 addopts = "-v --tb=short"
 markers = [
     "live: marks tests as requiring live Ollama and Gemma 4",
+    "unit: fast unit and logic tests",
+    "api: API integration tests",
+    "db: database persistence and migration tests",
+    "security: authentication, IDOR, CORS, and CSRF security tests",
+    "ocr: OCR accuracy, PDF, and multilingual extraction tests",
+    "playwright: browser UI and E2E tests",
 ]

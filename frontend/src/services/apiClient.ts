@@ -231,7 +231,7 @@ export const apiClient = {
     const res = await apiFetch(`${BASE_URL}/api/ingest/upload`, {
       method: 'POST',
       body: formData,
-    });
+    }, 180000);
     return handleResponse<any>(res);
   },
 
@@ -260,7 +260,7 @@ export const apiClient = {
     const res = await apiFetch(`${BASE_URL}/api/ocr`, {
       method: 'POST',
       body: formData,
-    });
+    }, 180000);
     return handleResponse<OCRResponse>(res);
   },
 

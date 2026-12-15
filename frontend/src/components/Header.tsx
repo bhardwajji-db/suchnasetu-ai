@@ -163,11 +163,11 @@ export const Header: React.FC = () => {
 
   return (
 
-    <header className="sticky top-0 z-30 flex items-center justify-between px-3 sm:px-6 py-2.5 sm:py-3 bg-white/95 backdrop-blur-sm border-b border-[#E1E7EE] shadow-xs w-full min-w-0">
+    <header className="sticky top-0 z-30 flex items-center justify-between gap-1 sm:gap-2 px-1.5 min-[380px]:px-2 sm:px-5 lg:px-6 py-2 sm:py-3 bg-white/95 dark:bg-[#111C2F]/95 backdrop-blur-sm border-b border-[#E1E7EE] dark:border-[#29384D] shadow-xs w-full min-w-0">
 
       {/* Brand Identity & Navigation Toggle */}
 
-      <div className="flex items-center gap-2 sm:gap-4 min-w-0 relative z-10">
+      <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 flex-1 relative z-10">
 
         {/* Mobile Hamburger Drawer Toggle */}
 
@@ -194,22 +194,22 @@ export const Header: React.FC = () => {
         <button
           type="button"
           onClick={() => setActiveTab(0)}
-          className="flex items-center gap-2 sm:gap-2.5 text-left group cursor-pointer focus:outline-hidden shrink-0"
+          className="flex items-center gap-1 min-[380px]:gap-1.5 sm:gap-2.5 text-left group cursor-pointer focus:outline-hidden shrink-0"
           title="Return to Home"
         >
-          <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-br from-[#08785D] to-[#06664E] flex items-center justify-center shadow-xs shadow-[#08785D]/20 font-black text-white text-base sm:text-lg shrink-0 pointer-events-none">
+          <div className="w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-gradient-to-br from-[#08785D] to-[#06664E] flex items-center justify-center shadow-xs shadow-[#08785D]/20 font-black text-white text-sm sm:text-lg shrink-0 pointer-events-none">
             स
           </div>
           <div className="flex flex-col shrink-0 pointer-events-none">
-            <div className="flex items-center gap-2 leading-none">
-              <span className="text-base sm:text-lg font-extrabold tracking-tight text-[#12233D] whitespace-nowrap">
+            <div className="flex items-center gap-1.5 sm:gap-2 leading-none">
+              <span className="text-xs min-[380px]:text-[13px] sm:text-lg font-extrabold tracking-tight text-[#12233D] whitespace-nowrap">
                 Suchna<span className="text-[#08785D]">Setu</span> <span className="hidden xs:inline">AI</span>
               </span>
-              <span className="text-[9px] sm:text-[10px] font-mono uppercase bg-[#E8F7F0] text-[#08785D] border border-[#B7E7D2] px-1.5 py-0.5 rounded-md font-bold shrink-0 whitespace-nowrap">
+              <span className="hidden min-[380px]:inline-block text-[9px] sm:text-[10px] font-mono uppercase bg-[#E8F7F0] text-[#08785D] border border-[#B7E7D2] px-1 sm:px-1.5 py-0.5 rounded-md font-bold shrink-0 whitespace-nowrap">
                 PS02
               </span>
             </div>
-            <span className="text-[11px] font-medium text-[#526176] mt-0.5 hidden lg:inline whitespace-nowrap">
+            <span className="text-[11px] font-medium text-[#526176] mt-0.5 hidden xl:inline whitespace-nowrap">
               Understand the notice. Know your next step.
             </span>
           </div>
@@ -225,11 +225,11 @@ export const Header: React.FC = () => {
 
       {/* Center / Right Control Cluster */}
 
-      <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+      <div className="flex items-center gap-1 sm:gap-2 lg:gap-2.5 shrink-0">
 
         {/* System Health Badge */}
 
-        <div className="hidden md:flex pointer-events-none">{getStatusBadge()}</div>
+        <div className="hidden lg:flex pointer-events-none">{getStatusBadge()}</div>
 
 
 
@@ -247,7 +247,7 @@ export const Header: React.FC = () => {
 
           disabled={!rawNoticeText}
 
-          className="flex items-center gap-1.5 p-1.5 sm:px-3 sm:py-1.5 rounded-lg text-xs font-semibold text-[#12233D] hover:text-[#08785D] bg-[#F8FAFC] hover:bg-[#E8F7F0] border border-[#E1E7EE] hover:border-[#B7E7D2] transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+          className="hidden xs:flex items-center gap-1.5 p-1.5 sm:px-3 sm:py-1.5 rounded-lg text-xs font-semibold text-[#12233D] hover:text-[#08785D] bg-[#F8FAFC] hover:bg-[#E8F7F0] border border-[#E1E7EE] hover:border-[#B7E7D2] transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
 
           title={rawNoticeText?.trim() ? "View Original Ground-Truth Notice Document" : "Load or paste a notice to view the original document"}
 
@@ -257,7 +257,7 @@ export const Header: React.FC = () => {
 
           <Eye className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[#08785D]" />
 
-          <span className="hidden sm:inline">{t('viewOriginalNotice') || 'Original Notice'}</span>
+          <span className="hidden xl:inline">{t('viewOriginalNotice') || 'Original Notice'}</span>
 
         </button>
 
@@ -287,7 +287,7 @@ export const Header: React.FC = () => {
 
             onChange={(e) => switchProvider(e.target.value)}
 
-            className="bg-transparent text-[#12233D] text-xs font-semibold outline-hidden cursor-pointer py-0.5"
+            className="bg-transparent text-[#12233D] text-xs font-semibold outline-hidden cursor-pointer py-0.5 max-w-[120px] xl:max-w-none truncate"
 
             title="Select AI Inference Provider"
 
@@ -347,7 +347,7 @@ export const Header: React.FC = () => {
 
         {/* Single Unified Language Selector */}
         <div className="flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-2 py-1 sm:py-1.5 rounded-lg bg-[#F8FAFC] border border-[#E1E7EE]">
-          <Globe className="w-3.5 h-3.5 text-[#08785D] shrink-0" />
+          <Globe className="hidden min-[380px]:block w-3.5 h-3.5 text-[#08785D] shrink-0" />
           <select
             value={selectedLang}
             onChange={(e) => {
@@ -357,7 +357,7 @@ export const Header: React.FC = () => {
             }}
             aria-label="Select Website Language"
             title="Select Website Language"
-            className="bg-transparent text-[#12233D] text-[11px] sm:text-xs font-bold outline-hidden cursor-pointer max-w-[65px] xs:max-w-[95px] sm:max-w-none truncate"
+            className="bg-transparent text-[#12233D] text-[11px] sm:text-xs font-bold outline-hidden cursor-pointer max-w-[46px] min-[380px]:max-w-[54px] sm:max-w-[120px] lg:max-w-[140px] xl:max-w-none truncate"
           >
             {LANGUAGE_CODES.map((code) => (
               <option key={code} value={code} className="bg-white text-[#12233D]">
@@ -483,8 +483,8 @@ export const Header: React.FC = () => {
               title="Sign In to access persistent notices and tasks"
             >
               <User className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden xs:inline">Sign In</span>
-              <span className="xs:hidden">Login</span>
+              <span className="hidden sm:inline">Sign In</span>
+              <span className="sm:hidden">Login</span>
             </button>
           )}
         </div>

@@ -419,7 +419,7 @@ export const Sidebar: React.FC = () => {
   return (
     <>
       {/* Desktop / Large Screen Docked Sidebar */}
-      <aside className="hidden md:flex flex-col w-64 lg:w-68 bg-[#F8FAFC] border-r border-[#E1E7EE] justify-between h-[calc(100vh-61px)] overflow-y-auto shrink-0 shadow-xs">
+      <aside className="hidden md:flex md:sticky md:top-[61px] flex-col w-64 lg:w-68 bg-[#F8FAFC] border-r border-[#E1E7EE] justify-between h-[calc(100vh-61px)] overflow-y-auto shrink-0 shadow-xs">
         {renderSidebarContent()}
       </aside>
 

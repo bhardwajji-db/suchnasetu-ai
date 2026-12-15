@@ -1017,7 +1017,7 @@ export const DashboardView: React.FC = () => {
                       className={`p-3 rounded-xl border transition cursor-pointer relative group ${
                         n.is_read
                           ? 'bg-[#F8FAFC] border-[#E1E7EE]'
-                          : 'bg-purple-50/40 border-purple-200'
+                          : 'bg-purple-50/40 dark:bg-purple-950/30 border-purple-200 dark:border-purple-800/50'
                       }`}
                     >
                       <div className="flex items-start gap-2.5">

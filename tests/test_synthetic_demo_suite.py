@@ -195,9 +195,9 @@ def test_demo_04_bilingual_notice(api_available):
     auth_val = core["issuing_authority"]["value"]
     assert any(k in auth_val for k in ["Noida", "नोएडा", "Municipal", "नगर निगम"])
 
-    # Verify deadline
+    # Verify deadline (accept both ASCII and Devanagari numerals)
     dl_text = (structured["deadline"]["value"] + " " + core["required_action_and_deadline"]["value"]).lower()
-    assert "20" in dl_text and ("november" in dl_text or "नवंबर" in dl_text or "11" in dl_text or "2026" in dl_text)
+    assert ("20" in dl_text or "२०" in dl_text) and ("november" in dl_text or "नवंबर" in dl_text or "11" in dl_text or "2026" in dl_text or "२०२६" in dl_text)
 
     # Verify Hindi summary generated
     assert data.get("summary_hi") is not None
