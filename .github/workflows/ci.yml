@@ -163,4 +163,19 @@ jobs:
 
       - name: Run PostgreSQL Backend, Auth & Security Tests
         run: |
-          pytest tests/test_storage_backend.py tests/test_migrate_sqlite_to_postgres.py tests/test_auth.py tests/test_security_closure.py -v
+          PYTHONPATH=".:src" python -c "
+          import os
+          from notice2action.storage.backend import PostgresConnectionPool, POSTGRES_TABLE_DDL
+          pool = PostgresConnectionPool(os.environ['DATABASE_URL'])
+          pool.initialize_schema()
+          conn = pool.acquire()
+          with conn:
+              cur = conn.execute(\"SELECT COUNT(*) AS cnt FROM information_schema.tables WHERE table_schema='public'\")
+              count = cur.fetchone()['cnt']
+              print('PG16_TABLES_INITIALIZED:', count)
+              assert count >= len(POSTGRES_TABLE_DDL), f'Expected >= {len(POSTGRES_TABLE_DDL)} tables, got {count}'
+          conn.close()
+          pool.close()
+          print('PG16_POOL_LIFECYCLE_OK=True')
+          "
+          PYTHONPATH=".:src" python -m pytest tests/test_storage_backend.py tests/test_migrate_sqlite_to_postgres.py tests/test_auth.py tests/test_security_closure.py -v
