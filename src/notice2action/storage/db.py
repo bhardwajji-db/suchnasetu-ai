@@ -200,7 +200,7 @@ class ChecklistItemRecord:
 
 class DatabaseManager:
 
-    """Thread-safe SQLite database manager for SuchnaSetu AI."""
+    """Thread-safe dual-backend database manager (SQLite default; optional PostgreSQL)."""
 
 
 
@@ -212,11 +212,26 @@ class DatabaseManager:
 
         uploads_dir: Optional[Path] = None,
 
+        database_url: Optional[str] = None,
+
+        pg_pool: Optional[Any] = None,
+
     ):
+
+        from notice2action.storage.backend import (
+            PostgresConnectionPool,
+            resolve_storage_backend,
+        )
 
         self.db_path = Path(db_path or DEFAULT_DB_PATH)
 
         self.uploads_dir = Path(uploads_dir or DEFAULT_UPLOADS_DIR)
+
+        self.database_url = database_url if database_url is not None else os.getenv("DATABASE_URL", "")
+
+        self.backend = resolve_storage_backend(self.database_url)
+
+        self._pg_pool: Optional[Any] = None
 
         self._lock = threading.RLock()
 
@@ -224,29 +239,36 @@ class DatabaseManager:
 
 
 
-        # Ensure directories exist
-
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        # Ensure uploads directory always exists
 
         self.uploads_dir.mkdir(parents=True, exist_ok=True)
 
 
 
-        # Attempt durable restore from R2/S3 if local database is missing
-        try:
-            from notice2action.storage.storage_sync import storage_sync
-            storage_sync.restore_database_if_missing(self.db_path)
-        except Exception:
-            pass
+        if self.backend == "postgresql":
 
-        # Initialize schema
+            self._pg_pool = pg_pool if pg_pool is not None else PostgresConnectionPool(self.database_url)
 
-        self._initialize_schema()
+            self._pg_pool.initialize_schema()
+
+        else:
+
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+
+            # Attempt durable restore from R2/S3 if local database is missing
+            try:
+                from notice2action.storage.storage_sync import storage_sync
+                storage_sync.restore_database_if_missing(self.db_path)
+            except Exception:
+                pass
+
+            # Initialize SQLite schema
+            self._initialize_schema()
 
 
 
     def close(self) -> None:
-        """Closes thread-local database connection if open."""
+        """Closes thread-local database connection and PostgreSQL pool (if active)."""
         conn = getattr(self._local, "conn", None)
         if conn is not None:
             try:
@@ -254,9 +276,16 @@ class DatabaseManager:
             except Exception:
                 pass
             self._local.conn = None
+        if self._pg_pool is not None:
+            try:
+                self._pg_pool.close()
+            except Exception:
+                pass
 
     def backup_to_remote_storage(self, force: bool = False) -> bool:
-        """Triggers a serialized, throttled atomic backup to R2/S3 if remote storage is configured."""
+        """Triggers a serialized, throttled atomic backup to R2/S3 (SQLite staging backend only)."""
+        if self.backend == "postgresql":
+            return False
         try:
             from notice2action.storage.storage_sync import storage_sync
             return storage_sync.backup_database_throttled(self.db_path, force=force)
@@ -264,8 +293,10 @@ class DatabaseManager:
             return False
 
     def restore_from_remote_storage(self, force: bool = False) -> bool:
-        """Triggers an integrity-verified atomic restore from R2/S3.
+        """Triggers an integrity-verified atomic restore from R2/S3 (SQLite staging backend only).
         Refuses to overwrite an existing valid local SQLite database unless force=True."""
+        if self.backend == "postgresql":
+            return False
         try:
             from notice2action.storage.storage_sync import storage_sync
             if not storage_sync.is_configured:
@@ -302,31 +333,37 @@ class DatabaseManager:
             logger.warning("Failed to restore uploaded file %s from R2: %s", target.name, exc)
             return False
 
-    def get_connection(self) -> sqlite3.Connection:
+    def get_connection(self) -> Any:
 
-        """Returns a thread-local SQLite connection configured with WAL and busy timeout."""
+        """Returns a thread-local SQLite connection (default) or pooled PostgreSQL compat connection."""
 
         conn = getattr(self._local, "conn", None)
 
         if conn is None:
 
-            conn = sqlite3.connect(
+            if self.backend == "postgresql" and self._pg_pool is not None:
 
-                str(self.db_path),
+                conn = self._pg_pool.acquire()
 
-                timeout=30.0,
+            else:
 
-                check_same_thread=False,
+                conn = sqlite3.connect(
 
-            )
+                    str(self.db_path),
 
-            conn.row_factory = sqlite3.Row
+                    timeout=30.0,
 
-            conn.execute("PRAGMA busy_timeout=30000;")
+                    check_same_thread=False,
 
-            conn.execute("PRAGMA synchronous=NORMAL;")
+                )
 
-            conn.execute("PRAGMA foreign_keys=ON;")
+                conn.row_factory = sqlite3.Row
+
+                conn.execute("PRAGMA busy_timeout=30000;")
+
+                conn.execute("PRAGMA synchronous=NORMAL;")
+
+                conn.execute("PRAGMA foreign_keys=ON;")
 
             self._local.conn = conn
 
@@ -2943,26 +2980,6 @@ class DatabaseManager:
                 for row in cur.fetchall()
 
             ]
-
-
-
-    def close(self) -> None:
-
-        """Closes the current thread-local connection if open."""
-
-        conn = getattr(self._local, "conn", None)
-
-        if conn is not None:
-
-            try:
-
-                conn.close()
-
-            except Exception:
-
-                pass
-
-            self._local.conn = None
 
 
 

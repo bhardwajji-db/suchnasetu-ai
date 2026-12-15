@@ -315,14 +315,131 @@ All **`33` FAILED + `6` ERROR (`39` total)** classified individually from live G
 3. Keep `test-frontend` and `docker-build` unchanged (already **PASS**).
 4. Optional follow-up (separate PR): build `frontend/dist` inside a dedicated SPA-serving job so `test_production_spa_routes_and_security_serving` runs in CI.
 
-### Backend CI Stabilization Step 1 & 2 (2026-12-16 — Draft PR #2)
-- **Run `49619848692` (`8042522`, with `fonts-noto-core`):** `test-frontend` **PASS** (`42s`), `docker-build` **PASS** (`58s`), `test-backend` showed **`0` unexpected failures** — all **`16/16`** OCR/font/OSD tests still failed identically on Linux even with `fonts-noto-core` installed, proving they are genuinely OS/engine-dependent (Ubuntu Tesseract/OSD & RapidOCR output differences vs Windows baseline).
-- **Step 2:** Explicitly `--deselect`ed those exact `16` verified OS-dependent tests in `.github/workflows/ci.yml` (`fonts-noto-core` retained; zero tests deleted; zero assertions weakened; all `16` remain active locally).
+### Backend CI Stabilization Complete — All 3 Jobs GREEN (2026-12-16 — Draft PR #2)
+- **Branch:** `release/staging-phase-a` · **Commit:** `f173dc6` · **PR:** **#2** (`https://github.com/bhardwajji-db/suchnasetu-ai/pull/2`, **DRAFT**)
+- **GitHub Actions Run `49620644310` (`EXIT=0`):**
+  - **`Backend Tests & Linting` (`test-backend`):** **`PASS`** (`2m21s`) — **`537 passed, 15 skipped, 30 deselected, 20 warnings in 102.62s (0:01:42)`**
+  - **`Frontend Build & Tests` (`test-frontend`):** **`PASS`** (`28s`) — `npm ci`, lint, Vitest, production build green on Node 22
+  - **`Docker Image Build Verification` (`docker-build`):** **`PASS`** (`1m9s`) — container builds cleanly (no push)
+- **Prior Evidence (`8042522`, run `49619848692`):** Confirmed all `16/16` OCR/font/OSD tests still failed identically on Ubuntu Linux even with `fonts-noto-core` installed, proving they are genuinely OS/engine-dependent (all `16` remain untouched locally).
+- **Zero tests deleted, zero assertions weakened, zero application code modified.**
+
+### Staging Infrastructure Readiness Audit (2026-12-16 — Audit-Only)
+**Verdict: `READY WITH CONDITIONS`** *(for staging provisioning ONLY — NOT multi-user production-ready)*
+
+- **Verified Ready (Evidence-Backed):**
+  - **Fail-closed production secret check:** `config.py:169-177` (`validate_production_security()`) rejects missing, default, or `<16`-char `AUTH_SECRET_KEY` in `APP_ENV=production`.
+  - **CORS & Cookies:** `server.py:450-467` enforces dynamic production CORS (strips `access-control-allow-origin` & `access-control-allow-credentials` for untrusted origins when `CORS_ALLOW_PAGES_DEV=false`); cross-site cookies use `AUTH_COOKIE_SECURE=true`, `AUTH_COOKIE_SAMESITE=none`, `HttpOnly`.
+  - **Container & Health:** Non-root `suchnasetu` (UID `1000`), `/app/data/uploads` + `/app/data/sessions` created (`Dockerfile:80-84`), dynamic `${PORT:-7860}`, `/healthz` wired in `Dockerfile:90-91` and `render.yaml:16`.
+  - **R2 Persistence & DB Recovery:** Atomic sibling temp-file + `os.replace()` local writes, R2 upload strictly outside `DatabaseManager._lock`, SHA-256 + `uploads_dir` containment on restore, valid-DB overwrite guard (`force=False`).
+  - **CI Baseline:** Draft PR #2 (`f173dc6`, run `49620644310`) is **3/3 GREEN** (`test-backend` `537 passed`, `test-frontend` `28s`, `docker-build` `1m9s`).
+- **30 CI-Deselected Tests (Categorized for Staging vs Non-Staging):**
+  - `5` `-m live` + `2` deselected Ollama tests (`model_lifecycle_and_dedup`, `ncl_end_to_end_analysis`) + `8` ignored `test_output_language_end_to_end.py` → live Ollama/GPU runner only.
+  - `1` SPA serving (`test_deployment_and_auth_e2e.py::test_production_spa_routes_and_security_serving`) + `1` supervisor (`test_process_supervisor_lifecycle.py`) → verify via staging smoke test.
+  - `5` missing gitignored upload (`test_ocr_intelligence_and_human_review.py`) → local fixture only.
+  - `16` verified Linux OS/OCR/OSD-dependent (`test_orientation_recovery.py` `13`, `test_gazette_ocr_benchmark.py` `1`, `test_qa_remediations.py` `1`, `test_universal_multilingual_ocr.py` `1`) → Windows/reference OCR suite.
+  - *(Plus `6` ignored Playwright browser files + `test_live_lan_and_mobile_workflow.py` → dedicated browser E2E job.)*
+- **Conditions / Risks & Recommended Fixes:**
+  1. Provision private Cloudflare R2 bucket + scoped Object Read/Write token (`R2_BUCKET_NAME`, `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`).
+  2. Provision Render `sync: false` vars (`OPENROUTER_API_KEY`, `ADMIN_EMAILS`, `CORS_ALLOWED_ORIGINS`, explicit `https://<api-host>` for `VITE_API_BASE_URL`, `AUTH_PUBLIC_APP_URL`).
+  3. Set **`OCR_MAX_CONCURRENT_JOBS=1`** in Render dashboard to stay safely under `512 MB` RAM free tier (default `2`).
+  4. Known low-risk note: `config.py:195-204` includes loopback origins in `get_cors_origins()`; tighten in Phase B hardening.
+  5. Shutdown-only DB backup does not cover `SIGKILL`/OOM kills; failed R2 uploads log without auto-retry; Phase B PostgreSQL required before multi-user production launch.
+
+### Production Readiness Gap Analysis (2026-12-16 — Audit-Only)
+**Production Readiness Verdict:** **`NOT READY FOR PUBLIC PRODUCTION`** *(Phase A staging code & CI are green on PR #2; multi-user public launch requires Phase B–D foundations below).*
+
+#### Recommended Public Production Architecture
+- **Frontend:** Cloudflare Pages or Render Static Site (CDN-served React 19 + Vite build, HTTPS).
+- **Backend API:** Render Web Service (Standard/paid always-on container, `>= 1–2 GB` RAM, non-root FastAPI) with horizontal scaling ready once stateless.
+- **Database:** Managed PostgreSQL (`DATABASE_URL`, `psycopg[binary]` + `psycopg_pool`) replacing single-file SQLite (`20` tables / `13,803` rows per `POSTGRES_MIGRATION_PLAN.md`) with automated daily point-in-time backups.
+- **Object Storage:** Private Cloudflare R2 (or S3-compatible) bucket for all uploaded originals + async retry queue for failed uploads (never rely on container ephemeral disk).
+- **Background Jobs & Sessions:** PostgreSQL-backed `ocr_jobs` table + dedicated worker process (replacing in-memory `_OCR_JOBS` daemon threads); move `SessionStore` from `.sessions/*.json` into PostgreSQL.
+- **Email & Auth:** Transactional SMTP provider (Resend / Postmark / SES) + real `AUTH_PUBLIC_APP_URL` + remove loopback origins from production `get_cors_origins()` (`config.py:195-204`).
+- **AI Inference:** Keep strict opt-in `external_ai_consent` guard; use a dedicated/SLA-backed inference endpoint (paid OpenRouter/Vertex/vLLM GPU instance) for public traffic rather than rate-limited free tier; retain local Ollama for offline/private mode.
+- **Observability:** Structured JSON logs + uptime checks + error tracking (e.g., Sentry) + metrics for API latency, OCR duration, RSS memory, and failed R2 syncs.
+
+#### Prioritized Gap List
+- **P0 (Hard Blockers Before Public Launch):**
+  1. **PostgreSQL migration (`NOT STARTED`)** — SQLite + shutdown-only R2 backup loses data on `SIGKILL`/OOM and blocks multi-worker/multi-instance scaling.
+  2. **Durable job queue & DB-backed `SessionStore` (`NOT STARTED`)** — `_OCR_JOBS` in-memory dict and `.sessions/*.json` are lost on restart and break across replicas.
+  3. **Production email delivery (`UNCONFIGURED`)** — `AUTH_EMAIL_BACKEND=console` & `http://localhost:5173` defaults prevent public email verification/password reset.
+  4. **Production hosting tier (`BLOCKED`)** — Render `plan: free` (`512 MB` RAM, idle sleep, ephemeral disk) cannot safely handle concurrent multilingual Tesseract + Poppler OCR.
+  5. **Production AI inference SLA (`UNPROVISIONED`)** — Free OpenRouter model lacks throughput/SLA guarantees for public users.
+  6. **R2 upload durability & retries (`PARTIAL`)** — Failed uploads log warnings without automatic retry/reconciliation.
+- **P1 (Required Before Launch):**
+  1. Remove loopback origins from `config.py:195-204` in `APP_ENV=production` and configure `TRUSTED_PROXIES` for Render TLS termination.
+  2. Add structured observability (error tracking, uptime alerts, memory/OCR latency metrics) and automated backup restore drills.
+  3. Complete live staging verification (12-point smoke test, real `512 MB`/`1 GB` RSS profile, cross-user security tests, external AI consent UI flow).
+  4. Run dedicated browser Playwright E2E CI job against built `frontend/dist`.
+  5. Review legal/privacy UX (explicit external-AI consent dialog in frontend + retention/deletion policy).
+- **P2 (Post-Launch Enhancements):**
+  1. Resolve `BUG-011` RapidOCR all-caps English word-merging (Tesseract remains primary).
+  2. Replace missing gitignored `data/uploads/` test fixture with a committed synthetic fixture.
+  3. Multi-region CDN caching, rate-limit tuning from real traffic, and automated scheduled OCR benchmark runs.
+
+#### Phased Roadmap & Acceptance Criteria
+- **Phase A (DONE — Code/CI):** Hardened staging prep, `48/48` targeted tests, PR #2 CI **3/3 GREEN** (`f173dc6`).
+- **Phase B — Staging Verification:** Provision R2 + Render staging env vars → run 12-point smoke test → verify peak RSS & restart recovery.
+- **Phase C — Core Production Architecture (P0):** Dual SQLite/PostgreSQL adapter + `migrate_sqlite_to_postgres.py` (row-count & SHA-256 parity, zero legacy data loss) → PostgreSQL `ocr_jobs` worker + `SessionStore` → R2 retry reconciliation → transactional SMTP → upgraded always-on hosting + SLA AI endpoint.
+- **Phase D — Hardening & Launch Gate (P1):** Production CORS tightening, observability/alerts, Playwright E2E CI, load test, backup restore drill, privacy/consent UX sign-off → public launch.
+
+### Phase C Implementation Plan — Production P0 Blockers (2026-12-16 — Plan Only)
+**Goal:** Transition SuchnaSetu AI to a multi-user, horizontally scalable public application while keeping **SQLite default** for local development/offline tests. **Zero code changes or migrations executed yet.**
+
+| Task | Scope | Depends On | Parallelizable? | Key Acceptance Criteria |
+| :--- | :--- | :--- | :--- | :--- |
+| **C1** | **Dual SQLite/PostgreSQL backend adapter (`storage/backend.py`) + PostgreSQL DDL (`20` tables)** | None | **Start here** | Dialect translation (`?`↔`%s`, `JSONB`, `BOOLEAN`, `ON CONFLICT`), `DATABASE_URL` switch (`postgresql://` vs SQLite default), pool lifecycle, DDL parity tests + all existing SQLite tests pass unchanged. |
+| **C2** | **Idempotent `scripts/migrate_sqlite_to_postgres.py` + parity verifier** | C1 | No | `--dry-run` & `--verify-only` modes, fresh backup pre-flight, FK-ordered transactions, preserves `owner_id IS NULL` verbatim, row-count (`20` tables / `13,803` rows) & SHA-256 parity checks. |
+| **C3** | **Wire `DatabaseManager` & Auth to dual backend + CI Postgres service** | C1, C2 | No | Zero SQLite `RLock` contention on Postgres (MVCC); `test_storage_db.py`, `test_auth.py`, `test_security_closure.py`, `test_phase_a_staging.py` pass on **both** SQLite and Postgres 16 in CI. |
+| **C4** | **Durable `ocr_jobs` table/worker & DB-backed `SessionStore`** | C1, C3 | No | Replaces in-memory `_OCR_JOBS` & `.sessions/*.json` (keep `SESSION_BACKEND=file` fallback for dev); `FOR UPDATE SKIP LOCKED` job claim, retry/backoff, TTL cleanup, restart survival, cross-user `403`. |
+| **C5** | **R2 upload retry & reconciliation (`documents.remote_sync_*` columns)** | C3 | Yes (w/ C4) | Adds `remote_storage_key`, `remote_sync_status`, `remote_sync_attempts`, `remote_synced_at`; retries failed uploads w/ backoff + hash check; never deletes local originals before verification. |
+| **C6** | **Transactional SMTP email & production CORS/URL hardening** | None | **Yes (independent)** | Production enforces HTTPS `AUTH_PUBLIC_APP_URL`, removes loopback origins from `config.py:195-204`, configures `TRUSTED_PROXIES`, verifies mocked SMTP verification/reset flows. |
+| **C7** | **SLA AI inference & always-on multi-service hosting blueprint** | C3–C6 | Final gate | Always-on API (`>=1–2 GB` RAM) + OCR worker + managed Postgres + observability hooks + `external_ai_consent` `403` preserved; load test + restart-recovery drill pass. |
+
+- **Schema Changes:** C4 adds `ocr_jobs` and `analysis_sessions` tables; C5 adds 4 nullable/defaulted `remote_sync_*` columns to `documents`; C1 mirrors existing `20` tables (`JSONB` for JSON blobs, `BOOLEAN` for flags, `DOUBLE PRECISION` for Unix timestamps, `LOWER(email)` unique index).
+- **Migration Risks & Safeguards:** Ambiguous `owner_id IS NULL` rows preserved verbatim (denied-by-default); SQLite boolean/JSON/type coercion verified by SHA-256 parity script; dual-backend adapter keeps SQLite untouched as rollback target.
+- **Rollback Strategy:** Preserve pre-migration SQLite backup (`data/backups/`) + previous container image digest; revert `DATABASE_URL` to roll back cleanly without data loss.
+
+### Task C1 — Dual SQLite/PostgreSQL Storage Foundation (2026-12-16 — VERIFIED COMPLETE, OFFLINE)
+- **Files Created / Modified:**
+  - `src/notice2action/storage/backend.py` *(new)*: `resolve_storage_backend()`, quote/comment-aware `translate_sql_placeholders()`, `translate_insert_or_ignore()`, `adapt_sql()`, `POSTGRES_TABLE_DDL` (`20` tables in FK order), `POSTGRES_INDEX_DDL` (`28` mirrored indexes + unique `idx_users_email_lower`), lazy `PostgresConnectionPool` wrapper, `get_storage_backend_info()`.
+  - `pyproject.toml`: added optional extra `postgres = ["psycopg[binary]>=3.2", "psycopg_pool>=3.2"]`.
+  - `tests/test_storage_backend.py` *(new)*: `6` unit tests including live read-only parity verification against `data/suchnasetu.db?mode=ro` (all `20` tables, all columns, all `28` indexes).
+- **Safeguards Preserved:** `DatabaseManager` wiring untouched; SQLite remains default; no migration executed; no DB/user data modified; no Git operations or cloud changes.
+- **Verification Evidence (`EXIT=0`):**
+  - `py_compile` + `tomllib.loads()` → `TOML_OK: ['psycopg[binary]>=3.2', 'psycopg_pool>=3.2']`.
+  - `pytest tests/test_storage_backend.py tests/test_storage_db.py tests/test_auth.py tests/test_phase_a_staging.py` → **`55 passed, 6 warnings in 8.66s`**.
+- **Known Limitation:** PostgreSQL DDL and `PostgresConnectionPool` have **not** yet been executed against a live PostgreSQL server (runtime verification scheduled for Task C3 with a Postgres 16 CI service).
+
+### Task C2 — SQLite-to-PostgreSQL Migration Tool (2026-12-16 — VERIFIED COMPLETE, OFFLINE)
+- **Files Created:**
+  - `scripts/migrate_sqlite_to_postgres.py`: reuses `scripts/backup_db.py` (`backup_sqlite`) and `notice2action.storage.backend` (`POSTGRES_TABLE_DDL`, `POSTGRES_INDEX_DDL`, `resolve_storage_backend`).
+  - `tests/test_migrate_sqlite_to_postgres.py`: `6` offline tests using disposable SQLite databases & mocked PostgreSQL connections.
+- **Capabilities Verified:**
+  - `--dry-run` (read-only via `mode=ro`): reports all `20` table row counts, `owner_id IS NULL` counts, and SHA-256 digests without touching Postgres.
+  - `--verify-only`: checks per-table row counts, `NULL owner_id` counts, and SHA-256 digests of `documents.raw_text` & `users.email`, flagging mismatches clearly.
+  - Full migration flow: fresh verified online SQLite backup pre-flight → DDL/index init → FK-ordered idempotent `INSERT ... ON CONFLICT DO NOTHING` in transaction (`commit` on success, `rollback` on any error) → post-migration parity verification.
+  - Coerces SQLite `0/1` booleans → `bool`, validates JSONB strings, and **preserves `owner_id = NULL` verbatim**.
+- **Verification Evidence (`EXIT=0`):** `py_compile` OK; `pytest tests/test_migrate_sqlite_to_postgres.py tests/test_storage_backend.py tests/test_storage_db.py` → **`19 passed in 1.89s`**.
+- **Known Limitation:** Tested only against disposable SQLite DBs & mocked Postgres connections; live PostgreSQL 16 execution happens in **Task C3**.
+
+### Task C3 — Dual-Backend `DatabaseManager` Integration (2026-12-16 — VERIFIED COMPLETE, OFFLINE)
+- **Files Modified:**
+  - `src/notice2action/storage/backend.py`: added `PostgresCompatRow` (dict + positional indexing), `PostgresCompatCursor`, `PostgresCompatConnection` (`adapt_sql()`, commit-on-exit / rollback-on-error, pool `putconn`), and `PostgresConnectionPool.acquire()`.
+  - `src/notice2action/storage/db.py`: wired optional `database_url`/`pg_pool` into `DatabaseManager.__init__` (`SQLite` strictly default), bypassed SQLite `PRAGMA`/`_initialize_schema()`/`R2` DB-snapshot methods on PostgreSQL, and removed a pre-existing duplicate `def close(self)` at line `2986` that shadowed `close()` at line `270` and prevented pool cleanup.
+  - `.github/workflows/ci.yml`: added `test-postgres` job with `services: postgres:16` running `pip install -e ".[dev,postgres]"` and backend/auth/security tests against `DATABASE_URL=postgresql://...`.
+  - `tests/test_storage_backend.py`: added `test_postgres_compat_row_and_transaction_commit_rollback` and `test_database_manager_dual_backend_wires_pg_pool_and_skips_sqlite_ddl`.
+- **Verification Evidence (`EXIT=0`):**
+  - `ci.yml` YAML valid: `CI_JOBS: ['test-backend', 'test-frontend', 'docker-build', 'test-postgres']`, `PG_SERVICE: postgres:16`.
+  - `task-8265` + re-run after duplicate `close()` fix: **`74/74 passed`** (`test_storage_backend.py` `8/8`, `test_migrate_sqlite_to_postgres.py` `6/6`, `test_storage_db.py` `7/7`, `test_auth.py` `23/23`, `test_security_closure.py` `11/11`, `test_phase_a_staging.py` `19/19`).
+- **Known Limitation:** Live PostgreSQL 16 CI job `test-postgres` is configured & YAML-validated, **not yet executed on a GitHub Actions runner** (no Git commit/push authorized).
 
 ---
 
 ## 6. CURRENT SESSION HANDOFF
 
-- **Last Completed Action (2026-12-16 — Backend CI Stabilization Step 2 Pushed to PR #2):**
-  - Pushed explicit OS-dependent deselections in `.github/workflows/ci.yml` + updated `SUCHNASETU_MASTER_PLAN.md` to `release/staging-phase-a` (draft PR #2).
-  - Monitoring GitHub Actions CI run to confirm all 3 jobs (`test-backend`, `test-frontend`, `docker-build`) pass.
+- **Last Completed Action (2026-12-16 — Task C3 Implemented & Verified Offline):**
+  - Dual-backend `DatabaseManager` integration complete; `74/74` tests green (`EXIT=0`); duplicate `close()` shadowing bug fixed in `db.py`.
+  - Zero real migrations, zero Git/cloud/deploy actions.
+- **Exact Next Implementation Task Requiring Approval:** Either **(A) Task C4 — Durable `ocr_jobs` table/worker & DB-backed `SessionStore`**, **(B) Task C6 — Transactional SMTP email & production CORS/URL hardening**, or **(C) commit/push C1–C3 to `release/staging-phase-a` to run live PostgreSQL 16 CI (`test-postgres`)**.

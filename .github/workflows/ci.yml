@@ -126,3 +126,41 @@ jobs:
 
       - name: Build Container Image (No Push)
         run: docker build --tag suchnasetu-staging:ci .
+
+  test-postgres:
+    name: PostgreSQL 16 Integration Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: suchnasetu_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d suchnasetu_test"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/suchnasetu_test
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install Python Package & PostgreSQL Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev,postgres]"
+
+      - name: Run PostgreSQL Backend, Auth & Security Tests
+        run: |
+          pytest tests/test_storage_backend.py tests/test_migrate_sqlite_to_postgres.py tests/test_auth.py tests/test_security_closure.py -v
