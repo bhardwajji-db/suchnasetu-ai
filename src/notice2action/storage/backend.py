@@ -71,7 +71,7 @@ def translate_sql_placeholders(sql: str, backend: StorageBackendKind) -> str:
     Respects single-quoted string literals (with '' escaping), double-quoted
     identifiers, and SQL line/block comments so literal '?' characters are untouched.
     """
-    if backend != "postgresql" or "?" not in sql:
+    if backend != "postgresql" or ("?" not in sql and "%" not in sql):
         return sql
 
     out: list[str] = []
@@ -79,12 +79,16 @@ def translate_sql_placeholders(sql: str, backend: StorageBackendKind) -> str:
     n = len(sql)
     while i < n:
         ch = sql[i]
-        # Single-quoted string literal
+        # Single-quoted string literal (escape literal '%' -> '%%' for psycopg)
         if ch == "'":
             out.append(ch)
             i += 1
             while i < n:
                 c = sql[i]
+                if c == "%":
+                    out.append("%%")
+                    i += 1
+                    continue
                 out.append(c)
                 if c == "'":
                     if i + 1 < n and sql[i + 1] == "'":

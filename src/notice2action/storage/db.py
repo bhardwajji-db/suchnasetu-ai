@@ -1555,7 +1555,7 @@ class DatabaseManager:
 
                         record.inference_duration,
 
-                        0,
+                        False,
 
                         record.created_at,
 
@@ -2281,9 +2281,9 @@ class DatabaseManager:
                     conn.execute(
                         """
                         INSERT INTO users (id, email, name, password_hash, is_verified, created_at, updated_at)
-                        VALUES (?, ?, ?, ?, 1, ?, ?)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
                         """,
-                        (citizen_id, email, name, pwd_hash, now_iso, now_iso),
+                        (citizen_id, email, name, pwd_hash, True, now_iso, now_iso),
                     )
                     prefs_json = '{"theme": "dark", "language": "en", "reading_level": "standard", "high_contrast": false}'
                     conn.execute(
