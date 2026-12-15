@@ -252,10 +252,48 @@ All 9 project skills in `.agents/skills/` were verified present (`SKILL.md` exis
 - **Verification (`EXIT=0`):** `tests/test_phase_a_staging.py` (`19/19`) + `tests/test_deployment_free_tier.py` (`11/11`) → **`30 passed in 5.16s`**.
 - **Exact Files Modified:** `.github/workflows/ci.yml`, `pyproject.toml`, `SUCHNASETU_MASTER_PLAN.md`. Zero application code, `Dockerfile`, env/secrets, or Git history modified.
 
+### Staging Draft PR Execution & CI Results (2026-12-15)
+- **Branch:** `release/staging-phase-a` (created from `865c558`)
+- **Commit:** `5f1c155` (`5f1c15597c277a57023dd0bcc18781793771e717`) — `chore(release): prepare Phase A staging release`
+- **Files Committed:** **`59` exact approved files** (`4333 insertions(+), 423 deletions(-)`); excluded files untouched and unstaged.
+- **Push Status:** Pushed to `origin/release/staging-phase-a`.
+- **Draft PR:** **#2** — https://github.com/bhardwajji-db/suchnasetu-ai/pull/2 (`release/staging-phase-a` → `main`, **DRAFT**, not merged, not deployed).
+- **GitHub Actions CI Run `49611628004`:**
+  - **`Frontend Build & Tests` (`test-frontend`):** **`PASS`** (`37s`) — `npm ci`, lint, Vitest, production build green on Node 22.
+  - **`Docker Image Build Verification` (`docker-build`):** **`PASS`** (`1m2s`) — first real container build verified (no push).
+  - **`Backend Tests & Linting` (`test-backend`):** **`FAIL`** (`7m54s`, exit code `2`) — all `17` Tesseract packs & `pip install -e ".[dev]"` succeeded, then pytest hit `47` collection errors in `2.17s`: `RuntimeError: The starlette.testclient module requires the httpx2 package to be installed.` (plus 3 Playwright test files if `playwright` is absent in CI).
+- **Note:** `SUCHNASETU_MASTER_PLAN.md` updated locally after push; not yet pushed as a follow-up commit.
+
+### Backend CI Failure Diagnosis (Run `49611628004`, PR #2, Commit `5f1c155` — Diagnostic-Only)
+- **Issue 1 — `httpx2` Missing in Dev Dependencies:**
+  - **Local `.venv`:** `fastapi==0.161.0`, `starlette==1.9.0`, `httpx2==2.16.0`, `httpx==0.28.1`.
+  - **CI Runner (`49611628004`):** `fastapi==0.168.1`, `starlette==1.10.0`, **no `httpx2` installed** (`pyproject.toml` dev extras list only `pytest`, `pytest-cov`, `pyyaml`).
+  - **Root Cause:** `starlette.testclient` in Starlette `1.9`/`1.10` requires `httpx2` (`RuntimeError: The starlette.testclient module requires the httpx2 package to be installed.`).
+- **Issue 2 — `playwright` Missing at Collection Time (`6` top-level imports, `1` lazy import):**
+  - Top-level `from playwright.sync_api import sync_playwright` (all crash pytest collection with `ModuleNotFoundError: No module named 'playwright'`):
+    - `tests/test_scenario14_playwright.py:12`
+    - `tests/test_single_language_selector_and_ui_refinement.py:18`
+    - `tests/test_theme_playwright.py:14`
+    - `tests/test_playwright_react_frontend.py:12`
+    - `tests/test_playwright_interactive_inventory.py:12`
+    - `tests/test_master_e2e_acceptance.py:29`
+  - Lazy import: `tests/test_live_lan_and_mobile_workflow.py:151`.
+  - **Important:** The 3 inspected files lack module-level `pytestmark = pytest.mark.playwright`, so `-m "not playwright"` **alone will NOT stop collection errors**.
+- **Minimal Proposed Fix (Awaiting Approval — Not Implemented):**
+  1. Add `"httpx2>=2.0.0"` to `pyproject.toml` `[project.optional-dependencies] dev`.
+  2. In `.github/workflows/ci.yml` (`test-backend`), explicitly pass `--ignore=...` for the `6` Playwright browser files (transparent test selection; keep Playwright E2E in a dedicated future job with Chromium + `frontend/dist`) **OR** install `playwright` + Chromium in CI.
+- **Local Impact:** Zero negative impact (`httpx2==2.16.0` and `playwright==1.64.0` already installed locally).
+
+### Backend CI Fix Applied (2026-12-15 — Follow-Up Commit on Draft PR #2)
+- Added `"httpx2>=2.0.0"` to `pyproject.toml` `[project.optional-dependencies] dev` (matches `starlette>=1.9` requirement for `starlette.testclient.TestClient`).
+- Updated `.github/workflows/ci.yml` `test-backend` pytest command to explicitly `--ignore` the 6 browser-only Playwright files (files themselves untouched and preserved locally).
+- Local verification (`EXIT=0`): `591/596 tests collected (5 deselected) in 6.47s`; `test_phase_a_staging.py` + `test_deployment_free_tier.py` **`30 passed in 5.35s`**; `CONFIG_OK=True`.
+
 ---
 
 ## 6. CURRENT SESSION HANDOFF
 
-- **Last Completed Action (2026-12-15 — CI Hygiene Fix):**
-  - Resolved both non-blocking CI hygiene items (`tesseract-ocr-*` parity & explicit `pyyaml>=6.0` in `pyproject.toml` dev extras). Verified `PACKS_MATCH=True` (`17/17`) and `30/30` tests passed (`EXIT=0`).
-- **Exact Next Action Requiring User Approval:** Approve creating `release/staging-phase-a`, staging the verified `59` files, committing, pushing, and opening a **draft PR targeting `main`** to run GitHub Actions CI (`test-backend`, `test-frontend`, `docker-build`).
+- **Last Completed Action (2026-12-15 — Backend CI Fix Pushed to Draft PR #2):**
+  - Applied minimal 2-file CI fix (`pyproject.toml`, `.github/workflows/ci.yml`) + updated `SUCHNASETU_MASTER_PLAN.md` and pushed follow-up commit to `release/staging-phase-a`.
+  - Monitoring GitHub Actions CI run on draft PR #2 (`https://github.com/bhardwajji-db/suchnasetu-ai/pull/2`).
+  - **No merge, no deployment, no production release.**

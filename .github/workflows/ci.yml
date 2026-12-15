@@ -50,7 +50,14 @@ jobs:
 
       - name: Run Pytest Regression Suite
         run: |
-          pytest tests/ -m "not live" -v
+          pytest tests/ -m "not live" \
+            --ignore=tests/test_scenario14_playwright.py \
+            --ignore=tests/test_single_language_selector_and_ui_refinement.py \
+            --ignore=tests/test_theme_playwright.py \
+            --ignore=tests/test_playwright_react_frontend.py \
+            --ignore=tests/test_playwright_interactive_inventory.py \
+            --ignore=tests/test_master_e2e_acceptance.py \
+            -v
 
   test-frontend:
     name: Frontend Build & Tests
