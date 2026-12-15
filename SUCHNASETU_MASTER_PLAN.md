@@ -284,16 +284,47 @@ All 9 project skills in `.agents/skills/` were verified present (`SKILL.md` exis
   2. In `.github/workflows/ci.yml` (`test-backend`), explicitly pass `--ignore=...` for the `6` Playwright browser files (transparent test selection; keep Playwright E2E in a dedicated future job with Chromium + `frontend/dist`) **OR** install `playwright` + Chromium in CI.
 - **Local Impact:** Zero negative impact (`httpx2==2.16.0` and `playwright==1.64.0` already installed locally).
 
-### Backend CI Fix Applied (2026-12-15 — Follow-Up Commit on Draft PR #2)
+### Backend CI Fix Applied (2026-12-15 — Commit `383605b` on Draft PR #2)
 - Added `"httpx2>=2.0.0"` to `pyproject.toml` `[project.optional-dependencies] dev` (matches `starlette>=1.9` requirement for `starlette.testclient.TestClient`).
 - Updated `.github/workflows/ci.yml` `test-backend` pytest command to explicitly `--ignore` the 6 browser-only Playwright files (files themselves untouched and preserved locally).
 - Local verification (`EXIT=0`): `591/596 tests collected (5 deselected) in 6.47s`; `test_phase_a_staging.py` + `test_deployment_free_tier.py` **`30 passed in 5.35s`**; `CONFIG_OK=True`.
+- **GitHub Actions CI Run `49614109515` (Commit `383605b`, PR #2):**
+  - **`Docker Image Build Verification` (`docker-build`):** **`PASS`** (`1m4s`)
+  - **`Frontend Build & Tests` (`test-frontend`):** **`PASS`** (`36s`)
+  - **`Backend Tests & Linting` (`test-backend`):** **`FAIL`** (`3m9s`, exit code `1`) — **`537 passed, 33 failed, 15 skipped, 5 deselected, 20 warnings, 6 errors in 157.26s`** (`httpx2` collection error **fully resolved**; all remaining failures are headless-Linux CI environment gaps):
+    1. **No live Ollama (`503 model_offline`):** `test_output_language_end_to_end.py` (`test_05`, `test_06`, `test_07`, `test_08`).
+    2. **No built `frontend/dist` / Vite server in `test-backend`:** `test_deployment_and_auth_e2e.py::test_production_spa_routes_and_security_serving` (`404`), `test_process_supervisor_lifecycle.py`, `test_live_lan_and_mobile_workflow.py` (`6` errors).
+    3. **Missing gitignored local upload file:** `test_ocr_intelligence_and_human_review.py::test_ocr_endpoint_with_auto_language_and_persistence` (`data/uploads/f1cfda07c4ed0c86_1794773110.jpeg`).
+    4. **Linux vs Windows font/OSD rendering:** `test_orientation_recovery.py` (`13` tests), `test_gazette_ocr_benchmark.py`, `test_qa_remediations.py::test_rapidocr_restores_merged_latin_word_boundaries` (`Rs 500` vs `Rs. 500`), `test_universal_multilingual_ocr.py::test_api_ocr_bilingual_and_auto_routing`.
+
+### Backend CI Stabilization Audit — Run `49614109515` (2026-12-15 — Audit-Only)
+All **`33` FAILED + `6` ERROR (`39` total)** classified individually from live GitHub Actions logs (`537` passed, `15` skipped, `5` deselected). **Zero Phase A or security regressions found.**
+
+| Category | Count | Tests | Root Cause | Right CI Home |
+| :--- | ---: | :--- | :--- | :--- |
+| Live Ollama required (`503 model_offline`) | `10` | `test_output_language_end_to_end.py` (`test_01`–`test_08`), `test_model_lifecycle_and_dedup.py::test_in_flight_deduplication_prevents_duplicate_inference`, `test_ncl_end_to_end_analysis.py::test_ncl_notice_analysis_api_pipeline` | No Ollama at `127.0.0.1:11434` on GitHub Actions runner | Dedicated live-AI job (`-m live` / self-hosted GPU runner) |
+| Built `frontend/dist` or Vite/LAN server required | `8` (`2F`+`6E`) | `test_deployment_and_auth_e2e.py::test_production_spa_routes_and_security_serving`, `test_process_supervisor_lifecycle.py::test_supervisor_live_start_and_stop_releases_ports`, `test_live_lan_and_mobile_workflow.py` (`6` setup errors) | `test-backend` has no `frontend/dist` built and no Vite/LAN runtime | Dedicated SPA/LAN integration job (after `frontend` build) |
+| Gitignored local upload fixture missing | `5` | `test_ocr_intelligence_and_human_review.py` (`test_iimt_notice_auto_language_detection`, `test_iimt_orientation_stays_upright_zero_degrees`, `test_ocr_extract_text_auto_language`, `test_detect_language_endpoint`, `test_ocr_endpoint_with_auto_language_and_persistence`) | Requires local gitignored `data/uploads/f1cfda07c4ed0c86_1794773110.jpeg` | Replace w/ committed synthetic fixture **or** local-only OCR job |
+| Linux vs Windows font / Tesseract OSD / RapidOCR rendering | `16` | `test_orientation_recovery.py` (`13` tests), `test_gazette_ocr_benchmark.py::test_gazette_2017_baseline_vs_improved_accuracy`, `test_qa_remediations.py::test_rapidocr_restores_merged_latin_word_boundaries`, `test_universal_multilingual_ocr.py::test_api_ocr_bilingual_and_auto_routing` | Ubuntu default fonts lack Gujarati/Devanagari metrics & Linux Tesseract OSD returns `0` / slightly different punctuation (`Rs 500` vs `Rs. 500`) | Add `fonts-noto-core` (`guj`/`deva`) in CI + OS-aware OCR integration job; do **not** weaken assertions |
+
+**Check:** `10 + 8 + 5 + 16 = 39` (`33 FAILED + 6 ERROR`).
+
+**Minimal Proposed Fix (Awaiting Approval — Not Implemented):**
+1. Add `fonts-noto-core` to `.github/workflows/ci.yml` `apt-get` (fixes missing Indic glyphs in PIL-rendered test images on Ubuntu).
+2. Add explicit pytest `--deselect` / `--ignore` rules in `.github/workflows/ci.yml` `test-backend` for the live-Ollama, SPA/LAN, gitignored-upload, and Windows-OSD integration tests (zero tests deleted, zero assertions weakened, fully visible in CI log).
+3. Keep `test-frontend` and `docker-build` unchanged (already **PASS**).
+4. Optional follow-up (separate PR): build `frontend/dist` inside a dedicated SPA-serving job so `test_production_spa_routes_and_security_serving` runs in CI.
+
+### Backend CI Stabilization Step 1 (2026-12-16 — `fonts-noto-core` + Explicit Separation)
+- Added `fonts-noto-core` to `.github/workflows/ci.yml` `apt-get install`.
+- Explicitly separated live Ollama (`10`), SPA/LAN (`8`), and missing gitignored upload fixture (`5`) tests from headless `test-backend` (no test files deleted, no assertions weakened).
+- Kept all **`16` OCR/font/OSD tests ACTIVE** to measure actual Linux CI behavior with `fonts-noto-core`.
+- Local collection check: `568/582 tests collected (14 deselected) in 4.72s`, `CI_YAML_OK=True`.
 
 ---
 
 ## 6. CURRENT SESSION HANDOFF
 
-- **Last Completed Action (2026-12-15 — Backend CI Fix Pushed to Draft PR #2):**
-  - Applied minimal 2-file CI fix (`pyproject.toml`, `.github/workflows/ci.yml`) + updated `SUCHNASETU_MASTER_PLAN.md` and pushed follow-up commit to `release/staging-phase-a`.
-  - Monitoring GitHub Actions CI run on draft PR #2 (`https://github.com/bhardwajji-db/suchnasetu-ai/pull/2`).
-  - **No merge, no deployment, no production release.**
+- **Last Completed Action (2026-12-16 — CI Stabilization Step 1 Pushed to PR #2):**
+  - Updated `.github/workflows/ci.yml` + `SUCHNASETU_MASTER_PLAN.md` and pushed to `release/staging-phase-a` (draft PR #2).
+  - Monitoring GitHub Actions CI run to measure which of the `16` OCR/font/OSD tests pass with `fonts-noto-core`.

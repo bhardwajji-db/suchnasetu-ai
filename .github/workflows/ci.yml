@@ -20,7 +20,7 @@ jobs:
           python-version: '3.11'
           cache: 'pip'
 
-      - name: Install System Dependencies (Tesseract & Poppler)
+      - name: Install System Dependencies (Tesseract, Poppler & Indic Fonts)
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -41,14 +41,15 @@ jobs:
             tesseract-ocr-tel \
             tesseract-ocr-urd \
             tesseract-ocr-osd \
-            poppler-utils
+            poppler-utils \
+            fonts-noto-core
 
       - name: Install Python Package & Dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
 
-      - name: Run Pytest Regression Suite
+      - name: Run Pytest Regression Suite (Headless CI)
         run: |
           pytest tests/ -m "not live" \
             --ignore=tests/test_scenario14_playwright.py \
@@ -57,6 +58,17 @@ jobs:
             --ignore=tests/test_playwright_react_frontend.py \
             --ignore=tests/test_playwright_interactive_inventory.py \
             --ignore=tests/test_master_e2e_acceptance.py \
+            --ignore=tests/test_live_lan_and_mobile_workflow.py \
+            --ignore=tests/test_output_language_end_to_end.py \
+            --deselect=tests/test_model_lifecycle_and_dedup.py::test_in_flight_deduplication_prevents_duplicate_inference \
+            --deselect=tests/test_ncl_end_to_end_analysis.py::test_ncl_notice_analysis_api_pipeline \
+            --deselect=tests/test_deployment_and_auth_e2e.py::test_production_spa_routes_and_security_serving \
+            --deselect=tests/test_process_supervisor_lifecycle.py::test_supervisor_live_start_and_stop_releases_ports \
+            --deselect=tests/test_ocr_intelligence_and_human_review.py::TestLanguageDetectionAndOrientation::test_iimt_notice_auto_language_detection \
+            --deselect=tests/test_ocr_intelligence_and_human_review.py::TestLanguageDetectionAndOrientation::test_iimt_orientation_stays_upright_zero_degrees \
+            --deselect=tests/test_ocr_intelligence_and_human_review.py::TestLanguageDetectionAndOrientation::test_ocr_extract_text_auto_language \
+            --deselect=tests/test_ocr_intelligence_and_human_review.py::TestServerEndpoints::test_detect_language_endpoint \
+            --deselect=tests/test_ocr_intelligence_and_human_review.py::TestServerEndpoints::test_ocr_endpoint_with_auto_language_and_persistence \
             -v
 
   test-frontend:
