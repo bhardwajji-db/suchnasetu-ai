@@ -247,11 +247,17 @@ class DatabaseManager:
 
         if self.backend == "postgresql":
 
+            from notice2action.storage.backend import _PooledPostgresSession
+
             self._pg_pool = pg_pool if pg_pool is not None else PostgresConnectionPool(self.database_url)
 
             self._pg_pool.initialize_schema()
 
+            self._pg_session = _PooledPostgresSession(self._pg_pool)
+
         else:
+
+            self._pg_session = None
 
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -337,33 +343,31 @@ class DatabaseManager:
 
         """Returns a thread-local SQLite connection (default) or pooled PostgreSQL compat connection."""
 
+        if self.backend == "postgresql" and self._pg_session is not None:
+
+            return self._pg_session
+
         conn = getattr(self._local, "conn", None)
 
         if conn is None:
 
-            if self.backend == "postgresql" and self._pg_pool is not None:
+            conn = sqlite3.connect(
 
-                conn = self._pg_pool.acquire()
+                str(self.db_path),
 
-            else:
+                timeout=30.0,
 
-                conn = sqlite3.connect(
+                check_same_thread=False,
 
-                    str(self.db_path),
+            )
 
-                    timeout=30.0,
+            conn.row_factory = sqlite3.Row
 
-                    check_same_thread=False,
+            conn.execute("PRAGMA busy_timeout=30000;")
 
-                )
+            conn.execute("PRAGMA synchronous=NORMAL;")
 
-                conn.row_factory = sqlite3.Row
-
-                conn.execute("PRAGMA busy_timeout=30000;")
-
-                conn.execute("PRAGMA synchronous=NORMAL;")
-
-                conn.execute("PRAGMA foreign_keys=ON;")
+            conn.execute("PRAGMA foreign_keys=ON;")
 
             self._local.conn = conn
 
@@ -1267,7 +1271,7 @@ class DatabaseManager:
 
                         record.language_confidence,
 
-                        1 if record.is_mixed_language else 0,
+                        bool(record.is_mixed_language),
 
                         record.raw_text,
 
@@ -1575,7 +1579,7 @@ class DatabaseManager:
 
                     deadline = item.get("deadline")
 
-                    mandatory = 1 if item.get("is_mandatory", True) else 0
+                    mandatory = bool(item.get("is_mandatory", True))
 
 
 
@@ -1767,7 +1771,7 @@ class DatabaseManager:
 
                     """,
 
-                    (1 if completed else 0, now, item_id),
+                    (bool(completed), now, item_id),
 
                 )
 
@@ -1943,7 +1947,7 @@ class DatabaseManager:
 
                         answer,
 
-                        1 if is_supported else 0,
+                        bool(is_supported),
 
                         evidence_quote,
 
@@ -2093,7 +2097,7 @@ class DatabaseManager:
 
                         target_lang,
 
-                        1 if is_synthetic else 0,
+                        bool(is_synthetic),
 
                         json.dumps(manifest_data, ensure_ascii=False),
 
@@ -2461,7 +2465,7 @@ class DatabaseManager:
 
                         submission_date or "",
 
-                        1 if is_ambiguous_date else 0,
+                        bool(is_ambiguous_date),
 
                         now,
 
@@ -3069,7 +3073,7 @@ class DatabaseManager:
                         completed = excluded.completed,
                         completed_at = excluded.completed_at;
                     """,
-                    (user_id, item_id, 1 if completed else 0, now),
+                    (user_id, item_id, bool(completed), now),
                 )
             return True
 

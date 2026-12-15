@@ -510,7 +510,8 @@ def test_ocr_endpoint_never_blocked_by_notice_analysis_quota(monkeypatch):
     db = get_db()
     with db.get_connection() as conn:
         conn.execute(
-            "INSERT OR REPLACE INTO rate_limits (key, count, window_start) VALUES (?, 10, ?)",
+            "INSERT INTO rate_limits (key, count, window_start) VALUES (?, 10, ?) "
+            "ON CONFLICT(key) DO UPDATE SET count = excluded.count, window_start = excluded.window_start",
             ("guest_limit:testclient", time.time())
         )
 

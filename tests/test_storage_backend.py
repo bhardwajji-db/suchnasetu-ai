@@ -271,6 +271,6 @@ def test_database_manager_dual_backend_wires_pg_pool_and_skips_sqlite_ddl(tmp_pa
     rec = db.save_document(raw_text="hello pg", filename="pg.txt", owner_id="u1")
     assert rec.id
     assert db.document_exists(rec.id) is True
-    assert state["acquired"] == 1
+    assert state["acquired"] == 2
     db.close()
     assert state["closed"] == 1

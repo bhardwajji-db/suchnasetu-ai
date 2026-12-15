@@ -523,15 +523,18 @@ class PostgresCompatCursor:
 
 
 class PostgresCompatConnection:
-    """sqlite3.Connection-compatible wrapper around a psycopg connection.
+    """sqlite3.Connection-compatible wrapper around a psycopg connection or pool.
 
     Applies adapt_sql(..., 'postgresql') on every execute/executemany call and
     guarantees commit-on-exit / rollback-on-error semantics inside `with conn:`.
+    When backed by a pool (lazy per-transaction mode), connections are checked
+    back in immediately when `with conn:` exits so worker threads never exhaust the pool.
     """
 
     def __init__(self, raw_conn: Any, pool: Optional[Any] = None) -> None:
         self._conn = raw_conn
         self._pool = pool
+        self._in_ctx = 0
 
     def execute(self, sql: str, params: Tuple[Any, ...] = ()) -> PostgresCompatCursor:
         adapted = adapt_sql(sql, "postgresql")
@@ -555,15 +558,21 @@ class PostgresCompatConnection:
         self._conn.rollback()
 
     def close(self) -> None:
+        if self._conn is None:
+            return
+        conn = self._conn
+        self._conn = None
         if self._pool is not None and hasattr(self._pool, "putconn"):
-            self._pool.putconn(self._conn)
-        elif hasattr(self._conn, "close"):
-            self._conn.close()
+            self._pool.putconn(conn)
+        elif hasattr(conn, "close"):
+            conn.close()
 
     def __enter__(self) -> "PostgresCompatConnection":
+        self._in_ctx += 1
         return self
 
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> Literal[False]:
+        self._in_ctx = max(0, self._in_ctx - 1)
         if exc_type is not None:
             try:
                 self._conn.rollback()
@@ -574,10 +583,134 @@ class PostgresCompatConnection:
         return False
 
 
+class _PooledPostgresSession:
+    """Thread-safe pooled PostgreSQL session that borrows connections only while in use."""
+
+    def __init__(self, pool_wrapper: "PostgresConnectionPool") -> None:
+        self._pool_wrapper = pool_wrapper
+        self._local = __import__("threading").local()
+
+    def _borrow(self) -> PostgresCompatConnection:
+        active = getattr(self._local, "active", None)
+        if active is not None:
+            return active
+        return self._pool_wrapper.acquire()
+
+    def execute(self, sql: str, params: Tuple[Any, ...] = ()) -> PostgresCompatCursor:
+        active = getattr(self._local, "active", None)
+        if active is not None:
+            return active.execute(sql, params)
+        conn = self._pool_wrapper.acquire()
+        try:
+            cur = conn.execute(sql, params)
+            rows = cur.fetchall()
+            rc = cur.rowcount
+            cur.close()
+            conn.commit()
+            return _MaterializedCursor(rows, rc)
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            raise
+        finally:
+            conn.close()
+
+    def executemany(self, sql: str, seq_of_params: Any) -> PostgresCompatCursor:
+        active = getattr(self._local, "active", None)
+        if active is not None:
+            return active.executemany(sql, seq_of_params)
+        conn = self._pool_wrapper.acquire()
+        try:
+            cur = conn.executemany(sql, seq_of_params)
+            rc = cur.rowcount
+            cur.close()
+            conn.commit()
+            return _MaterializedCursor([], rc)
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            raise
+        finally:
+            conn.close()
+
+    def commit(self) -> None:
+        active = getattr(self._local, "active", None)
+        if active is not None:
+            active.commit()
+
+    def rollback(self) -> None:
+        active = getattr(self._local, "active", None)
+        if active is not None:
+            active.rollback()
+
+    def close(self) -> None:
+        active = getattr(self._local, "active", None)
+        if active is not None:
+            self._local.active = None
+            self._local.depth = 0
+            active.close()
+
+    def __enter__(self) -> "_PooledPostgresSession":
+        depth = getattr(self._local, "depth", 0)
+        if depth == 0:
+            self._local.active = self._pool_wrapper.acquire()
+        self._local.depth = depth + 1
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> Literal[False]:
+        depth = max(0, getattr(self._local, "depth", 1) - 1)
+        self._local.depth = depth
+        if depth == 0:
+            active = getattr(self._local, "active", None)
+            self._local.active = None
+            if active is not None:
+                try:
+                    if exc_type is not None:
+                        active.rollback()
+                    else:
+                        active.commit()
+                finally:
+                    active.close()
+        return False
+
+
+class _MaterializedCursor:
+    """Cursor facade over already-fetched rows after returning a pooled PG connection."""
+
+    def __init__(self, rows: list[Any], rowcount: int = -1) -> None:
+        self._rows = list(rows)
+        self._idx = 0
+        self.rowcount = rowcount
+
+    def fetchone(self) -> Any:
+        if self._idx >= len(self._rows):
+            return None
+        row = self._rows[self._idx]
+        self._idx += 1
+        return row
+
+    def fetchall(self) -> list[Any]:
+        rem = self._rows[self._idx :]
+        self._idx = len(self._rows)
+        return rem
+
+    def fetchmany(self, size: int = 100) -> list[Any]:
+        rem = self._rows[self._idx : self._idx + size]
+        self._idx += len(rem)
+        return rem
+
+    def close(self) -> None:
+        pass
+
+
 class PostgresConnectionPool:
     """Lazy wrapper around psycopg_pool.ConnectionPool for optional PostgreSQL runtime."""
 
-    def __init__(self, database_url: str, min_size: int = 1, max_size: int = 10) -> None:
+    def __init__(self, database_url: str, min_size: int = 1, max_size: int = 32) -> None:
         if resolve_storage_backend(database_url) != "postgresql":
             raise ValueError("PostgresConnectionPool requires a postgresql:// or postgres:// DATABASE_URL.")
         self.database_url = database_url
