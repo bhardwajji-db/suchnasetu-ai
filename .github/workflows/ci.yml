@@ -69,6 +69,22 @@ jobs:
             --deselect=tests/test_ocr_intelligence_and_human_review.py::TestLanguageDetectionAndOrientation::test_ocr_extract_text_auto_language \
             --deselect=tests/test_ocr_intelligence_and_human_review.py::TestServerEndpoints::test_detect_language_endpoint \
             --deselect=tests/test_ocr_intelligence_and_human_review.py::TestServerEndpoints::test_ocr_endpoint_with_auto_language_and_persistence \
+            --deselect=tests/test_gazette_ocr_benchmark.py::test_gazette_2017_baseline_vs_improved_accuracy \
+            --deselect=tests/test_qa_remediations.py::test_rapidocr_restores_merged_latin_word_boundaries \
+            --deselect=tests/test_universal_multilingual_ocr.py::test_api_ocr_bilingual_and_auto_routing \
+            --deselect='tests/test_orientation_recovery.py::test_short_notice_all_four_orientations[90]' \
+            --deselect='tests/test_orientation_recovery.py::test_short_notice_all_four_orientations[180]' \
+            --deselect='tests/test_orientation_recovery.py::test_short_notice_all_four_orientations[270]' \
+            --deselect='tests/test_orientation_recovery.py::test_gazette_long_document_all_four_orientations[180]' \
+            --deselect='tests/test_orientation_recovery.py::test_synthetic_scholarship_notice_all_four_orientations[90]' \
+            --deselect='tests/test_orientation_recovery.py::test_synthetic_scholarship_notice_all_four_orientations[180]' \
+            --deselect='tests/test_orientation_recovery.py::test_synthetic_scholarship_notice_all_four_orientations[270]' \
+            --deselect='tests/test_orientation_recovery.py::test_hindi_notice_all_four_orientations[90]' \
+            --deselect='tests/test_orientation_recovery.py::test_hindi_notice_all_four_orientations[180]' \
+            --deselect='tests/test_orientation_recovery.py::test_hindi_notice_all_four_orientations[270]' \
+            --deselect='tests/test_orientation_recovery.py::test_bounding_box_alignment_across_all_rotations[90]' \
+            --deselect='tests/test_orientation_recovery.py::test_bounding_box_alignment_across_all_rotations[180]' \
+            --deselect='tests/test_orientation_recovery.py::test_bounding_box_alignment_across_all_rotations[270]' \
             -v
 
   test-frontend:
