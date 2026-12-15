@@ -277,7 +277,7 @@ class AuthService:
             conn.execute(
                 """
                 INSERT INTO users (id, email, name, password_hash, is_verified, created_at, updated_at)
-                VALUES (?, ?, ?, ?, 1, ?, ?)
+                VALUES (?, ?, ?, ?, TRUE, ?, ?)
                 """,
                 (user_id, normalized_email, user_name, pwd_hash, now, now)
             )
@@ -421,7 +421,7 @@ class AuthService:
                 token_id = code_row["id"]
 
             now = self._now_iso()
-            conn.execute("UPDATE users SET is_verified = 1, updated_at = ? WHERE id = ?", (now, user_id))
+            conn.execute("UPDATE users SET is_verified = TRUE, updated_at = ? WHERE id = ?", (now, user_id))
             conn.execute(
                 "UPDATE auth_tokens SET used_at = ? WHERE user_id = ? AND token_type LIKE 'verify_email%' AND used_at IS NULL",
                 (now, user_id)
@@ -541,7 +541,7 @@ class AuthService:
         # Ensure account is active and marked verified
         if not user["is_verified"]:
             with conn:
-                conn.execute("UPDATE users SET is_verified = 1 WHERE id = ?", (user["id"],))
+                conn.execute("UPDATE users SET is_verified = TRUE WHERE id = ?", (user["id"],))
 
         expire_hours = 720 if remember_me else getattr(config, "auth_session_expire_hours", 168)
         session_token = generate_secure_token(32)

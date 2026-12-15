@@ -607,7 +607,7 @@ class _PooledPostgresSession:
         conn = self._pool_wrapper.acquire()
         try:
             cur = conn.execute(sql, params)
-            rows = cur.fetchall()
+            rows = cur.fetchall() if getattr(cur._cursor, "description", None) else []
             rc = cur.rowcount
             cur.close()
             conn.commit()
