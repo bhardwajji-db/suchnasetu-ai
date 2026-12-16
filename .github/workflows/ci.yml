@@ -190,25 +190,31 @@ jobs:
               db = DatabaseManager(db_path=Path(td) / 'unused.db', uploads_dir=Path(td) / 'uploads')
               assert db.backend == 'postgresql'
               q = DurableOCRJobQueue(db)
-              j1 = q.enqueue('pg-u1', 'notice.png', idempotency_key='pg-idem-1')
-              j2 = q.enqueue('pg-u1', 'notice.png', idempotency_key='pg-idem-1')
-              assert j1.id == j2.id
-              claimed = q.claim_next_job('pg-worker-1')
-              assert claimed is not None and claimed.id == j1.id
-              assert q.complete_job(j1.id, {'text': 'ok'}) is True
               st = DurableSessionStore(db)
-              sess = st.create_session({'session_id': 'pg-sess-1', 'metadata': {'owner_id': 'pg-u1'}})
-              assert sess['session_id'] == 'pg-sess-1'
-              assert st.get_session('pg-sess-1', owner_id='pg-u1') is not None
-              assert st.delete_session('pg-sess-1') is True
               class _FakeSync:
                   is_configured = True
                   def upload_file(self, *a, **kw): return True
               rec = R2Reconciler(db, _FakeSync())
+              conn = db.get_connection()
+              with conn:
+                  conn.execute('DELETE FROM ocr_jobs')
+                  conn.execute('DELETE FROM analysis_sessions')
+                  conn.execute('DELETE FROM r2_sync_records')
+              j1 = q.enqueue('pg-u1', 'notice.png', idempotency_key='pg-idem-1')
+              j2 = q.enqueue('pg-u1', 'notice.png', idempotency_key='pg-idem-1')
+              assert j1.id == j2.id, f'idempotency mismatch: {j1.id} != {j2.id}'
+              claimed = q.claim_next_job('pg-worker-1')
+              assert claimed is not None, 'claim_next_job returned None'
+              assert claimed.id == j1.id, f'claimed wrong job: {claimed.id} != {j1.id}'
+              assert q.complete_job(j1.id, {'text': 'ok'}) is True, 'complete_job returned False'
+              sess = st.create_session({'session_id': 'pg-sess-1', 'metadata': {'owner_id': 'pg-u1'}})
+              assert sess['session_id'] == 'pg-sess-1'
+              assert st.get_session('pg-sess-1', owner_id='pg-u1') is not None
+              assert st.delete_session('pg-sess-1') is True
               f = Path(td) / 'sample.txt'
               f.write_text('pg-r2-ok', encoding='utf-8')
               out = rec.sync_file_with_retry(f, 'uploads/sample.txt')
-              assert out['status'] == 'synced'
+              assert out['status'] == 'synced', f'R2 sync status={out}'
               db.close()
           print('PG16_DURABLE_C4_C5_PHASE_D_OK=True')
           "
