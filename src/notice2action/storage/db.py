@@ -1028,6 +1028,15 @@ class DatabaseManager:
 
 
 
+    def _get_r2_reconciler(self, storage_sync_inst: Any):
+        from notice2action.storage.r2_reconciler import R2Reconciler
+
+        reconciler = getattr(self, "_r2_reconciler", None)
+        if reconciler is None or getattr(reconciler, "_storage_sync", None) is not storage_sync_inst:
+            reconciler = R2Reconciler(self, storage_sync_inst)
+            self._r2_reconciler = reconciler
+        return reconciler
+
     def _sync_file_to_remote(
         self,
         target_path: Path,
@@ -1035,26 +1044,28 @@ class DatabaseManager:
         content_type: str = "application/octet-stream",
     ) -> bool:
         """Best-effort R2 upload helper meant to be called OUTSIDE self._lock.
-        Logs structured failure context and never deletes the local original."""
+        Records durable sync state via R2Reconciler and never deletes the local original."""
         remote_key = f"uploads/{safe_filename}"
         try:
             from notice2action.storage.storage_sync import storage_sync
             if not storage_sync.is_configured:
                 return False
-            synced = bool(
-                storage_sync.upload_file(
-                    target_path,
-                    remote_key=remote_key,
-                    content_type=content_type,
-                )
+            reconciler = self._get_r2_reconciler(storage_sync)
+            outcome = reconciler.sync_file_with_retry(
+                target_path,
+                remote_key=remote_key,
+                content_type=content_type,
+                max_attempts=1,
             )
+            synced = outcome.get("status") == "synced"
             if not synced:
                 logger.warning(
-                    "R2 sync failed for uploaded file %s (local copy preserved)",
+                    "R2 sync failed for uploaded file %s (local copy preserved): %s",
                     safe_filename,
+                    outcome.get("error") or "upload returned false",
                     extra={
                         "event": "r2_upload_sync_failed",
-                        "r2_sync_status": "failed",
+                        "r2_sync_status": outcome.get("status") or "failed",
                         "remote_key": remote_key,
                         "local_file": safe_filename,
                     },
@@ -2253,14 +2264,17 @@ class DatabaseManager:
 
     def _ensure_default_citizen(self) -> None:
         """
-        Ensures the local development default citizen user exists in non-production environments only.
-        Disabled in APP_ENV=production to prevent seeding hardcoded credentials.
+        Ensures the local development default citizen user exists in non-production environments only
+        when explicitly configured via DEV_DEFAULT_CITIZEN_PASSWORD.
+        Disabled in APP_ENV=production to prevent seeding development credentials.
         """
         if os.getenv("APP_ENV", "development").lower() == "production":
             return
-        email = "diwakarbhardwaj477@gmail.com"
-        name = "Diwakar Bhardwaj"
-        raw_password = "Diwakar@123"
+        raw_password = (os.getenv("DEV_DEFAULT_CITIZEN_PASSWORD") or "").strip()
+        if not raw_password:
+            return
+        email = (os.getenv("DEV_DEFAULT_CITIZEN_EMAIL") or "dev.citizen@local.invalid").strip()
+        name = (os.getenv("DEV_DEFAULT_CITIZEN_NAME") or "Local Dev Citizen").strip()
         citizen_id = "e60d74f2-f629-4753-9272-6fa3e65cb61a"
 
         try:

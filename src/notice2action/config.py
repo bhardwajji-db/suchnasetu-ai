@@ -188,6 +188,13 @@ class AppConfig:
 
     def get_cors_origins(self) -> List[str]:
         """Resolves authorized origins for CORS and CSRF protection."""
+        if self.app_env.lower() == "production":
+            from notice2action.auth.production_config import get_strict_production_cors_origins
+            return get_strict_production_cors_origins(
+                self.cors_allowed_origins,
+                public_app_url=self.auth_public_app_url,
+                app_env=self.app_env,
+            )
         origins = list(self.cors_allowed_origins)
         app_url = self.auth_public_app_url.rstrip("/")
         if app_url and app_url not in origins:

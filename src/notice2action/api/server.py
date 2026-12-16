@@ -52,7 +52,7 @@ from contextlib import asynccontextmanager
 
 
 
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request, Response, Depends, Body
+from fastapi import FastAPI, UploadFile, File, Form, Header, HTTPException, Request, Response, Depends, Body
 
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -220,12 +220,40 @@ async def lifespan(app: FastAPI):
     """Lifespan context manager: handles startup maintenance and clean shutdown."""
     config.validate_production_security()
     try:
+        from notice2action.auth.production_config import validate_production_readiness_config
+        readiness = validate_production_readiness_config()
+        for warn_msg in readiness.get("warnings", []):
+            logger.warning("Readiness warning: %s", warn_msg)
+        if not readiness.get("ok", True):
+            for err_msg in readiness.get("errors", []):
+                logger.warning("Production readiness check: %s", err_msg)
+    except Exception as cfg_exc:
+        logger.warning(f"Production readiness audit warning: {cfg_exc}")
+    try:
         from notice2action.storage.db import get_db
         db_inst = get_db()
         cleanup_stats = db_inst.cleanup_stale_records()
         owner_stats = db_inst.backfill_unambiguous_document_owners()
         pruned_sessions = session_store.cleanup_expired_sessions()
-        logger.info(f"Startup maintenance completed: {cleanup_stats}, owner_backfill={owner_stats}, pruned_sessions={pruned_sessions}")
+        ocr_queue = _get_durable_ocr_queue()
+        recovered_ocr_jobs = ocr_queue.recover_abandoned_jobs()
+        pruned_ocr_jobs = ocr_queue.cleanup_expired_jobs()
+        r2_reconcile_stats = None
+        try:
+            from notice2action.storage.storage_sync import storage_sync
+            if storage_sync.is_configured:
+                r2_reconcile_stats = db_inst._get_r2_reconciler(storage_sync).reconcile_pending(limit=20)
+        except Exception as r2_exc:
+            logger.warning(f"Startup R2 reconciliation warning: {r2_exc}")
+        logger.info(
+            "Startup maintenance completed: %s, owner_backfill=%s, pruned_sessions=%s, recovered_ocr_jobs=%s, pruned_ocr_jobs=%s, r2_reconcile=%s",
+            cleanup_stats,
+            owner_stats,
+            pruned_sessions,
+            recovered_ocr_jobs,
+            pruned_ocr_jobs,
+            r2_reconcile_stats,
+        )
     except Exception as e:
         logger.warning(f"Startup maintenance warning: {e}")
     yield
@@ -522,16 +550,14 @@ _EXTERNAL_AI_PROVIDERS = frozenset(("openrouter", "gemini", "huggingface"))
 
 def _require_external_ai_consent(provider: Optional[str], consent: bool) -> None:
     """Fail closed (403) if an external AI provider would be called without explicit consent."""
+    from notice2action.llm.provider_guard import assert_external_ai_consent
+
     effective_provider = (provider or config.llm_provider or "ollama").lower().strip()
     consent_required = os.getenv("ALLOW_EXTERNAL_AI_CONSENT_REQUIRED", "false").lower() in ("true", "1", "yes")
-    if effective_provider in _EXTERNAL_AI_PROVIDERS and consent_required and not consent:
-        raise HTTPException(
-            status_code=403,
-            detail=(
-                f"Explicit user consent is required before sending notice content to external AI provider "
-                f"'{effective_provider}'. Set external_ai_consent=true or use local Ollama."
-            ),
-        )
+    try:
+        assert_external_ai_consent(effective_provider, consent, consent_required=consent_required)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
 
 
 def _assert_owner(owner_id: Optional[str], current_user: Dict[str, Any], resource_name: str = "resource") -> None:
@@ -1957,6 +1983,37 @@ _OCR_MAX_JOBS_PER_OWNER = max(1, int(os.getenv("OCR_MAX_JOBS_PER_OWNER", "4")))
 _OCR_JOB_SEMAPHORE = threading.BoundedSemaphore(_OCR_MAX_CONCURRENT)
 
 
+def _get_durable_ocr_queue():
+    """Returns a DurableOCRJobQueue bound to the active DatabaseManager instance."""
+    from notice2action.storage.db import get_db
+    from notice2action.storage.durable_state import DurableOCRJobQueue
+
+    db_inst = get_db()
+    queue = getattr(db_inst, "_durable_ocr_queue", None)
+    if queue is None:
+        queue = DurableOCRJobQueue(db_inst, ttl_seconds=_OCR_JOB_TTL_SECONDS)
+        setattr(db_inst, "_durable_ocr_queue", queue)
+    return queue
+
+
+def _serialize_durable_ocr_job(job: Any) -> Dict[str, Any]:
+    """Maps DurableOCRJob status/fields to the public /api/ocr/jobs/{job_id} contract."""
+    status_map = {
+        "completed": "done",
+        "retrying": "pending",
+    }
+    public_status = status_map.get(job.status, job.status)
+    return {
+        "job_id": job.id,
+        "filename": job.filename,
+        "status": public_status,
+        "created_at": job.created_at,
+        "completed_at": job.completed_at,
+        "result": job.result,
+        "error": job.error_message,
+    }
+
+
 def _prune_ocr_jobs_locked(now: Optional[float] = None) -> None:
     """Removes expired completed jobs without ever evicting active pending/processing jobs."""
     current = now if now is not None else time.time()
@@ -1981,6 +2038,7 @@ async def submit_ocr_job_endpoint(
     target_lang: str = Form("auto"),
     enhance_contrast: bool = Form(True),
     engine: Optional[str] = Form(None),
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
     current_user: Dict[str, Any] = Depends(get_current_user_or_guest),
 ):
     """Validates an image upload and queues bounded asynchronous OCR extraction (returns 202 + job_id)."""
@@ -2016,10 +2074,12 @@ async def submit_ocr_job_endpoint(
     except SecurityValidationError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
-    job_id = str(uuid.uuid4())
-    owner_id = current_user.get("id")
+    owner_id = current_user.get("id") or "anonymous"
     clean_target = (target_lang or "auto").strip().lower()
     now = time.time()
+    ocr_queue = _get_durable_ocr_queue()
+    ocr_queue.cleanup_expired_jobs(now=now)
+
     with _OCR_JOBS_LOCK:
         _prune_ocr_jobs_locked(now)
         active_for_owner = sum(
@@ -2036,12 +2096,37 @@ async def submit_ocr_job_endpoint(
                 status_code=503,
                 detail="OCR job queue is temporarily full. Please retry shortly.",
             )
+
+    durable_job = ocr_queue.enqueue(
+        owner_id=owner_id,
+        filename=safe_name,
+        target_lang=clean_target,
+        enhance_contrast=enhance_contrast,
+        engine=engine,
+        idempotency_key=idempotency_key,
+    )
+    job_id = durable_job.id
+
+    if durable_job.status in ("completed", "failed"):
+        return {
+            "job_id": job_id,
+            "status": "done" if durable_job.status == "completed" else "failed",
+            "poll_url": f"/api/ocr/jobs/{job_id}",
+        }
+
+    with _OCR_JOBS_LOCK:
+        if job_id in _OCR_JOBS:
+            return {
+                "job_id": job_id,
+                "status": _OCR_JOBS[job_id].get("status", "pending"),
+                "poll_url": f"/api/ocr/jobs/{job_id}",
+            }
         _OCR_JOBS[job_id] = {
             "job_id": job_id,
             "owner_id": owner_id,
             "filename": safe_name,
             "status": "pending",
-            "created_at": now,
+            "created_at": durable_job.created_at or now,
             "completed_at": None,
             "result": None,
             "error": None,
@@ -2053,6 +2138,20 @@ async def submit_ocr_job_endpoint(
                 if job_id in _OCR_JOBS:
                     _OCR_JOBS[job_id]["status"] = "processing"
             try:
+                from notice2action.storage.db import get_db
+                db_inst = get_db()
+                conn = db_inst.get_connection()
+                now_ts = time.time()
+                with conn:
+                    conn.execute(
+                        "UPDATE ocr_jobs SET status = 'processing', worker_id = ?, updated_at = ?, started_at = ? "
+                        "WHERE id = ? AND status IN ('pending', 'retrying')",
+                        (f"api-thread-{threading.get_ident()}", now_ts, now_ts, job_id),
+                    )
+            except Exception as exc:
+                logger.debug("Durable OCR job %s processing update warning: %s", job_id, exc)
+
+            try:
                 img = Image.open(io.BytesIO(content)).convert("RGB")
                 ocr_res = extract_text_from_image(
                     img,
@@ -2060,23 +2159,33 @@ async def submit_ocr_job_endpoint(
                     apply_preprocessing=enhance_contrast,
                     engine_name=engine,
                 )
+                result_payload = {
+                    "extracted_text": ocr_res.extracted_text,
+                    "confidence_score": ocr_res.confidence_score,
+                    "engine_used": ocr_res.engine_used,
+                    "detected_language": ocr_res.detected_language,
+                    "line_count": ocr_res.line_count,
+                    "char_count": ocr_res.char_count,
+                    "is_uncertain": ocr_res.is_uncertain,
+                    "uncertain_spans": ocr_res.uncertain_spans,
+                }
+                if ocr_res.error:
+                    ocr_queue.fail_job(job_id, "OCR processing failed.", retryable=False)
+                else:
+                    ocr_queue.complete_job(job_id, result_payload)
+
                 with _OCR_JOBS_LOCK:
                     if job_id in _OCR_JOBS:
                         _OCR_JOBS[job_id]["status"] = "failed" if ocr_res.error else "done"
                         _OCR_JOBS[job_id]["completed_at"] = time.time()
                         _OCR_JOBS[job_id]["error"] = "OCR processing failed." if ocr_res.error else None
-                        _OCR_JOBS[job_id]["result"] = {
-                            "extracted_text": ocr_res.extracted_text,
-                            "confidence_score": ocr_res.confidence_score,
-                            "engine_used": ocr_res.engine_used,
-                            "detected_language": ocr_res.detected_language,
-                            "line_count": ocr_res.line_count,
-                            "char_count": ocr_res.char_count,
-                            "is_uncertain": ocr_res.is_uncertain,
-                            "uncertain_spans": ocr_res.uncertain_spans,
-                        }
+                        _OCR_JOBS[job_id]["result"] = result_payload
             except Exception as exc:
                 logger.warning("Async OCR job %s failed: %s", job_id, exc)
+                try:
+                    ocr_queue.fail_job(job_id, "OCR processing failed unexpectedly.", retryable=False)
+                except Exception:
+                    pass
                 with _OCR_JOBS_LOCK:
                     if job_id in _OCR_JOBS:
                         _OCR_JOBS[job_id]["status"] = "failed"
@@ -2096,12 +2205,19 @@ async def get_ocr_job_status_endpoint(
     with _OCR_JOBS_LOCK:
         _prune_ocr_jobs_locked()
         job = _OCR_JOBS.get(job_id)
-        if not job:
-            raise HTTPException(status_code=404, detail="OCR job not found.")
-        job_copy = dict(job)
-    _assert_owner(job_copy.get("owner_id"), current_user, "OCR job")
-    job_copy.pop("owner_id", None)
-    return job_copy
+        if job:
+            job_copy = dict(job)
+            _assert_owner(job_copy.get("owner_id"), current_user, "OCR job")
+            job_copy.pop("owner_id", None)
+            return job_copy
+
+    try:
+        durable_job = _get_durable_ocr_queue().get_job_for_owner(job_id, current_user.get("id") or "")
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="Access denied to this OCR job.")
+    if not durable_job:
+        raise HTTPException(status_code=404, detail="OCR job not found.")
+    return _serialize_durable_ocr_job(durable_job)
 
 
 # ---------------------------------------------------------

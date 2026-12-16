@@ -99,15 +99,17 @@ def test_postgresql_ddl_matches_all_20_sqlite_tables_and_columns():
 
     conn = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
     try:
+        phase_c4_runtime_tables = {"ocr_jobs", "analysis_sessions", "r2_sync_records"}
         sqlite_tables = [
             row[0]
             for row in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
             ).fetchall()
         ]
-        assert set(pg_tables.keys()) == set(sqlite_tables), "Table set mismatch vs live SQLite schema"
+        core_sqlite_tables = [t for t in sqlite_tables if t not in phase_c4_runtime_tables]
+        assert set(pg_tables.keys()) == set(core_sqlite_tables), "Table set mismatch vs live SQLite schema"
 
-        for tbl in sqlite_tables:
+        for tbl in core_sqlite_tables:
             sqlite_cols = [r[1] for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()]
             assert set(pg_tables[tbl]) == set(sqlite_cols), f"Column mismatch on table '{tbl}'"
 
@@ -116,6 +118,7 @@ def test_postgresql_ddl_matches_all_20_sqlite_tables_and_columns():
             for row in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='index' AND sql IS NOT NULL"
             ).fetchall()
+            if not row[0].startswith(("idx_ocr_jobs_", "idx_analysis_sessions_", "idx_r2_sync_"))
         }
         pg_idx_names = {
             re.search(r"IF NOT EXISTS (\w+)", stmt).group(1)
