@@ -382,7 +382,9 @@ class DurableSessionStore:
     def create_session(self, initial_data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         data = dict(initial_data or {})
         session_id = data.get("session_id") or str(uuid.uuid4())
-        owner_id = data.get("owner_id")
+        owner_id = data.get("owner_id") or (
+            data.get("metadata", {}).get("owner_id") if isinstance(data.get("metadata"), dict) else None
+        )
         now = time.time()
         expires_at = now + self.ttl_seconds
         data["session_id"] = session_id
