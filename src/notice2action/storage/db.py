@@ -2302,21 +2302,22 @@ class DatabaseManager:
                     prefs_json = '{"theme": "dark", "language": "en", "reading_level": "standard", "high_contrast": false}'
                     conn.execute(
                         """
-                        INSERT OR IGNORE INTO user_preferences (user_id, preferences_json, updated_at)
+                        INSERT INTO user_preferences (user_id, preferences_json, updated_at)
                         VALUES (?, ?, ?)
+                        ON CONFLICT (user_id) DO NOTHING
                         """,
                         (citizen_id, prefs_json, now_epoch),
                     )
                 else:
-                    user_id = existing["id"] if isinstance(existing, sqlite3.Row) else existing[0]
-                    pwd_hash = existing["password_hash"] if isinstance(existing, sqlite3.Row) else existing[1]
-                    is_verified = existing["is_verified"] if isinstance(existing, sqlite3.Row) else existing[2]
+                    user_id = existing["id"] if hasattr(existing, "keys") else existing[0]
+                    pwd_hash = existing["password_hash"] if hasattr(existing, "keys") else existing[1]
+                    is_verified = existing["is_verified"] if hasattr(existing, "keys") else existing[2]
 
                     if not is_verified or not verify_password(raw_password, pwd_hash):
                         new_pwd_hash = hash_password(raw_password)
                         conn.execute(
                             """
-                            UPDATE users SET password_hash = ?, is_verified = 1, updated_at = ? WHERE id = ?
+                            UPDATE users SET password_hash = ?, is_verified = TRUE, updated_at = ? WHERE id = ?
                             """,
                             (new_pwd_hash, now_iso, user_id),
                         )

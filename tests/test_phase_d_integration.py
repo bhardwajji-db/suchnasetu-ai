@@ -150,6 +150,7 @@ def test_dev_default_citizen_seed_requires_env_and_never_runs_in_production(tmp_
     from notice2action.storage.db import DatabaseManager
 
     # 1. Unset DEV_DEFAULT_CITIZEN_PASSWORD -> no user seeded
+    monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.setenv("APP_ENV", "development")
     monkeypatch.delenv("DEV_DEFAULT_CITIZEN_PASSWORD", raising=False)
     db1 = DatabaseManager(db_path=tmp_path / "dev_unset.db", uploads_dir=tmp_path / "u1")
