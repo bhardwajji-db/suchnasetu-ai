@@ -32,6 +32,8 @@ from __future__ import annotations
 
 import io
 
+import os
+
 import time
 
 import uuid
@@ -45,12 +47,12 @@ import threading
 import logging
 
 from pathlib import Path
-
 from typing import List, Optional, Dict, Any
+from contextlib import asynccontextmanager
 
 
 
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request, Response, Depends, Body
+from fastapi import FastAPI, UploadFile, File, Form, Header, HTTPException, Request, Response, Depends, Body
 
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -213,6 +215,59 @@ from notice2action.auth.auth_service import auth_service
 logger = logging.getLogger("notice2action.api")
 
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Lifespan context manager: handles startup maintenance and clean shutdown."""
+    config.validate_production_security()
+    try:
+        from notice2action.auth.production_config import validate_production_readiness_config
+        readiness = validate_production_readiness_config()
+        for warn_msg in readiness.get("warnings", []):
+            logger.warning("Readiness warning: %s", warn_msg)
+        if not readiness.get("ok", True):
+            for err_msg in readiness.get("errors", []):
+                logger.warning("Production readiness check: %s", err_msg)
+    except Exception as cfg_exc:
+        logger.warning(f"Production readiness audit warning: {cfg_exc}")
+    try:
+        from notice2action.storage.db import get_db
+        db_inst = get_db()
+        cleanup_stats = db_inst.cleanup_stale_records()
+        owner_stats = db_inst.backfill_unambiguous_document_owners()
+        pruned_sessions = session_store.cleanup_expired_sessions()
+        ocr_queue = _get_durable_ocr_queue()
+        recovered_ocr_jobs = ocr_queue.recover_abandoned_jobs()
+        pruned_ocr_jobs = ocr_queue.cleanup_expired_jobs()
+        r2_reconcile_stats = None
+        try:
+            from notice2action.storage.storage_sync import storage_sync
+            if storage_sync.is_configured:
+                r2_reconcile_stats = db_inst._get_r2_reconciler(storage_sync).reconcile_pending(limit=20)
+        except Exception as r2_exc:
+            logger.warning(f"Startup R2 reconciliation warning: {r2_exc}")
+        logger.info(
+            "Startup maintenance completed: %s, owner_backfill=%s, pruned_sessions=%s, recovered_ocr_jobs=%s, pruned_ocr_jobs=%s, r2_reconcile=%s",
+            cleanup_stats,
+            owner_stats,
+            pruned_sessions,
+            recovered_ocr_jobs,
+            pruned_ocr_jobs,
+            r2_reconcile_stats,
+        )
+    except Exception as e:
+        logger.warning(f"Startup maintenance warning: {e}")
+    yield
+    try:
+        from notice2action.storage.db import get_db
+        db_inst = get_db()
+        try:
+            db_inst.backup_to_remote_storage(force=True)
+        except Exception as backup_exc:
+            logger.warning(f"Shutdown R2 backup skipped/failed: {backup_exc}")
+        db_inst.close()
+    except Exception:
+        pass
+
 
 app = FastAPI(
 
@@ -224,6 +279,7 @@ app = FastAPI(
     docs_url="/docs" if getattr(config, "enable_api_docs", True) else None,
     redoc_url="/redoc" if getattr(config, "enable_api_docs", True) else None,
     openapi_url="/openapi.json" if getattr(config, "enable_api_docs", True) else None,
+    lifespan=lifespan,
 
 )
 
@@ -389,10 +445,17 @@ async def verify_csrf_and_origin(request: Request, call_next):
 
         if origin:
             clean_origin = origin.rstrip("/")
-            is_tunnel_origin = bool(re.match(r"^https?://[a-zA-Z0-9-]+\.trycloudflare\.com$", clean_origin, re.IGNORECASE))
-            is_pages_origin = bool(re.match(r"^https?://([a-zA-Z0-9-]+\.)*(pages\.dev|hf\.space)$", clean_origin, re.IGNORECASE)) if getattr(config, "cors_allow_pages_dev", True) else False
+            pages_allowed = bool(getattr(config, "cors_allow_pages_dev", is_dev))
+            is_tunnel_origin = bool(re.match(r"^https?://[a-zA-Z0-9-]+\.trycloudflare\.com$", clean_origin, re.IGNORECASE)) if (is_dev or pages_allowed) else False
+            is_pages_origin = bool(re.match(r"^https?://([a-zA-Z0-9-]+\.)*(pages\.dev|hf\.space)$", clean_origin, re.IGNORECASE)) if pages_allowed else False
+            explicit_regex = getattr(config, "cors_origin_regex", None)
             is_matched_regex = False
-            if cors_regex:
+            if explicit_regex:
+                try:
+                    is_matched_regex = bool(re.match(explicit_regex, clean_origin, re.IGNORECASE))
+                except Exception:
+                    pass
+            elif is_dev and cors_regex:
                 try:
                     is_matched_regex = bool(re.match(cors_regex, clean_origin, re.IGNORECASE))
                 except Exception:
@@ -411,10 +474,48 @@ async def verify_csrf_and_origin(request: Request, call_next):
             )
 
     response = await call_next(request)
+    is_dev_runtime = getattr(config, "app_env", "development").lower() != "production"
+    # Enforce dynamic production CORS check (overrides import-time CORSMiddleware regex if app_env/cors_allow_pages_dev is restricted)
+    req_origin = request.headers.get("origin")
+    if req_origin and not is_dev_runtime:
+        clean_req_origin = req_origin.rstrip("/")
+        trusted_origins_runtime = set(config.get_cors_origins())
+        pages_allowed = bool(getattr(config, "cors_allow_pages_dev", False))
+        explicit_regex = getattr(config, "cors_origin_regex", None)
+        origin_trusted = (
+            clean_req_origin in trusted_origins_runtime
+            or (pages_allowed and bool(re.match(r"^https?://([a-zA-Z0-9-]+\.)*(pages\.dev|hf\.space|trycloudflare\.com)$", clean_req_origin, re.IGNORECASE)))
+            or (bool(explicit_regex) and bool(re.match(explicit_regex, clean_req_origin, re.IGNORECASE)))
+        )
+        if not origin_trusted:
+            if "access-control-allow-origin" in response.headers:
+                del response.headers["access-control-allow-origin"]
+            if "access-control-allow-credentials" in response.headers:
+                del response.headers["access-control-allow-credentials"]
+
+    new_guest_cookie = getattr(request.state, "new_guest_cookie", None)
+    if new_guest_cookie:
+        is_https = _is_request_https(request)
+        cookie_secure = getattr(config, "auth_cookie_secure", not is_dev_runtime) or is_https
+        cookie_samesite = getattr(config, "auth_cookie_samesite", "lax")
+        if cookie_samesite == "none" and not cookie_secure:
+            cookie_samesite = "lax"
+        response.set_cookie(
+            key="suchnasetu_guest_id",
+            value=new_guest_cookie,
+            httponly=True,
+            secure=cookie_secure,
+            samesite=cookie_samesite,
+            max_age=30 * 24 * 3600,
+            path="/",
+        )
+
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "SAMEORIGIN"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Permissions-Policy"] = "geolocation=(), camera=(), microphone=()"
+    if getattr(config, "auth_cookie_secure", False) or request.url.scheme == "https":
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return response
 
 
@@ -422,6 +523,63 @@ async def verify_csrf_and_origin(request: Request, call_next):
 # Include Authentication Routes
 
 app.include_router(auth_router)
+
+
+def require_operator_in_production(
+    current_user: Dict[str, Any] = Depends(get_current_user_or_guest),
+) -> Dict[str, Any]:
+    """Requires authenticated admin/operator in production; preserves local dev/test workflows."""
+    is_prod = getattr(config, "app_env", "development").lower() == "production"
+    if is_prod:
+        if current_user.get("is_guest", True):
+            raise HTTPException(
+                status_code=401,
+                detail="Authentication required for provider or model operations in production.",
+            )
+        admin_emails = getattr(config, "admin_emails", set()) or set()
+        if admin_emails and not current_user.get("is_admin", False):
+            raise HTTPException(
+                status_code=403,
+                detail="Operator/admin authorization required for global provider or model operations.",
+            )
+    return current_user
+
+
+_EXTERNAL_AI_PROVIDERS = frozenset(("openrouter", "gemini", "huggingface"))
+
+
+def _require_external_ai_consent(provider: Optional[str], consent: bool) -> None:
+    """Fail closed (403) if an external AI provider would be called without explicit consent."""
+    from notice2action.llm.provider_guard import assert_external_ai_consent
+
+    effective_provider = (provider or config.llm_provider or "ollama").lower().strip()
+    consent_required = os.getenv("ALLOW_EXTERNAL_AI_CONSENT_REQUIRED", "false").lower() in ("true", "1", "yes")
+    try:
+        assert_external_ai_consent(effective_provider, consent, consent_required=consent_required)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+
+
+def _assert_owner(owner_id: Optional[str], current_user: Dict[str, Any], resource_name: str = "resource") -> None:
+    """Enforces strict resource ownership; unowned/ambiguous legacy records are denied by default unless admin."""
+    if current_user.get("is_admin", False):
+        return
+    if not owner_id or owner_id != current_user.get("id"):
+        raise HTTPException(
+            status_code=403,
+            detail=f"You do not have permission to access this {resource_name}.",
+        )
+
+
+def _get_owned_session(session_id: Optional[str], current_user: Dict[str, Any]) -> Optional[SessionState]:
+    """Fetches a session and enforces ownership if it has an owner_id."""
+    if not session_id:
+        return None
+    sess = session_store.get_session(session_id)
+    if sess:
+        owner_id = sess.metadata.get("owner_id") if getattr(sess, "metadata", None) else None
+        _assert_owner(owner_id, current_user, "session")
+    return sess
 
 
 
@@ -577,7 +735,7 @@ async def llm_model_error_handler(request: Request, exc: LLMModelError):
 
 class IngestTextRequest(BaseModel):
 
-    text: str = Field(..., description="Raw text of the notice")
+    text: str = Field(..., max_length=100_000, description="Raw text of the notice")
 
 
 
@@ -667,6 +825,11 @@ class AnalyzeRequest(BaseModel):
 
     document_id: Optional[str] = Field(default=None, description="Optional persistent document ID")
 
+    external_ai_consent: bool = Field(
+        default=False,
+        description="Explicit consent required before sending notice text to an external AI provider.",
+    )
+
 
 
 
@@ -725,6 +888,11 @@ class ConfirmFactRequest(BaseModel):
 
     session_id: Optional[str] = Field(default=None, description="Optional session ID")
 
+    external_ai_consent: bool = Field(
+        default=False,
+        description="Explicit user consent to send notice content to an external AI provider.",
+    )
+
 
 
 
@@ -763,6 +931,11 @@ class ReadingLevelRequest(BaseModel):
 
     session_id: Optional[str] = Field(default=None, description="Optional active session ID to synchronize cached state")
 
+    external_ai_consent: bool = Field(
+        default=False,
+        description="Explicit user consent to send notice content to an external AI provider.",
+    )
+
 
 
 
@@ -792,6 +965,11 @@ class FollowUpRequest(BaseModel):
     session_id: Optional[str] = Field(default=None, description="Session ID for context isolation")
 
     target_language: str = Field(default="en", description="Target language code: en, hi, bn, ta, te, mr, gu, pa, kn, ur")
+
+    external_ai_consent: bool = Field(
+        default=False,
+        description="Explicit user consent to send notice content to an external AI provider.",
+    )
 
 
 
@@ -874,6 +1052,11 @@ class ExtractCriteriaRequest(BaseModel):
     target_language: str = "en"
 
     output_language: Optional[str] = None
+
+    external_ai_consent: bool = Field(
+        default=False,
+        description="Explicit user consent to send notice content to an external AI provider.",
+    )
 
 
 
@@ -958,7 +1141,10 @@ def get_providers() -> List[Dict[str, Any]]:
 
 @app.post("/api/providers/select")
 
-def select_provider(payload: SelectProviderRequest) -> Dict[str, Any]:
+def select_provider(
+    payload: SelectProviderRequest,
+    current_user: Dict[str, Any] = Depends(require_operator_in_production),
+) -> Dict[str, Any]:
 
     """Selects the active LLM provider for subsequent inference operations (thread-safe)."""
 
@@ -1035,7 +1221,9 @@ def get_models_status() -> Dict[str, Any]:
 
 
 @app.post("/api/models/warmup")
-def warmup_model_endpoint() -> Dict[str, Any]:
+def warmup_model_endpoint(
+    current_user: Dict[str, Any] = Depends(require_operator_in_production),
+) -> Dict[str, Any]:
     """Preloads model weights into RAM/VRAM to eliminate cold-start delay during demos."""
     if config.llm_provider != "ollama":
         return {"success": True, "message": f"Provider '{config.llm_provider}' is cloud-hosted; local VRAM warmup is not required."}
@@ -1049,7 +1237,9 @@ def warmup_model_endpoint() -> Dict[str, Any]:
 
 
 @app.post("/api/models/unload")
-def unload_model_endpoint() -> Dict[str, Any]:
+def unload_model_endpoint(
+    current_user: Dict[str, Any] = Depends(require_operator_in_production),
+) -> Dict[str, Any]:
     """Unloads model weights from RAM/VRAM to immediately free system memory."""
     if config.llm_provider != "ollama":
         return {"success": True, "status": "skipped", "message": f"Provider '{config.llm_provider}' is cloud-hosted; local VRAM unload is not required."}
@@ -1310,7 +1500,10 @@ def get_sample_content(filename: str):
 
 @app.post("/api/ingest/text", response_model=IngestTextResponse)
 
-def ingest_text_endpoint(payload: IngestTextRequest):
+def ingest_text_endpoint(
+    payload: IngestTextRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user_or_guest),
+):
 
     """Sanitizes text and calculates its fingerprint."""
 
@@ -1338,7 +1531,7 @@ def ingest_text_endpoint(payload: IngestTextRequest):
 
     # Index into EvidenceService
 
-    evidence_service.index_notice(raw_text)
+    evidence_service.index_notice(raw_text, owner_id=current_user.get("id"))
 
 
 
@@ -1359,6 +1552,8 @@ def ingest_text_endpoint(payload: IngestTextRequest):
         language_confidence=det.confidence,
 
         is_mixed_language=det.is_mixed,
+
+        owner_id=current_user.get("id"),
 
     )
 
@@ -1386,9 +1581,13 @@ def ingest_text_endpoint(payload: IngestTextRequest):
 
 @app.post("/api/ingest/upload")
 
-async def ingest_upload_endpoint(file: UploadFile = File(...)):
+async def ingest_upload_endpoint(
+    file: UploadFile = File(...),
+    current_user: Dict[str, Any] = Depends(get_current_user_or_guest),
+):
 
     """Uploads and validates a document (text or image)."""
+    ingest_t0 = time.perf_counter()
 
     max_bytes = config.max_upload_size_mb * 1024 * 1024
 
@@ -1430,7 +1629,7 @@ async def ingest_upload_endpoint(file: UploadFile = File(...)):
 
         fp = hashlib.sha256(raw_text.strip().encode("utf-8")).hexdigest()
 
-        evidence_service.index_notice(raw_text)
+        evidence_service.index_notice(raw_text, owner_id=current_user.get("id"))
 
         det = detect_document_language(raw_text)
 
@@ -1468,7 +1667,41 @@ async def ingest_upload_endpoint(file: UploadFile = File(...)):
 
             is_mixed_language=det.is_mixed,
 
+            owner_id=current_user.get("id"),
+
         )
+
+        try:
+            arch_path, arch_hash = get_db().archive_test_file(
+                file_bytes,
+                res.filename or "uploaded_notice",
+                language=det.detected_language,
+                batch="ui_manual",
+            )
+            get_db().upsert_ocr_test_record(
+                document_id=db_doc.id,
+                original_filename=res.filename or "uploaded_notice",
+                archive_path=arch_path,
+                file_hash=arch_hash,
+                file_size_bytes=len(file_bytes),
+                mime_type=doc_mime,
+                selected_language="auto",
+                detected_language=det.detected_language,
+                language_confidence=det.confidence,
+                ocr_engine="pypdf+tesseract" if res.source_type == "pdf" else res.source_type,
+                processing_time_ms=round((time.perf_counter() - ingest_t0) * 1000.0, 2),
+                status="ingested",
+                error_message=res.security_warning,
+                testing_batch="ui_manual",
+                owner_id=current_user.get("id"),
+                evaluation_result={
+                    "char_count": len(raw_text),
+                    "line_count": len(raw_text.splitlines()),
+                    "source_type": res.source_type,
+                },
+            )
+        except Exception as arch_err:
+            logger.warning(f"Failed to archive uploaded document: {arch_err}")
 
         return {
 
@@ -1532,6 +1765,31 @@ async def ingest_upload_endpoint(file: UploadFile = File(...)):
             is_mixed_language=doc_mixed,
         )
 
+        try:
+            arch_path, arch_hash = get_db().archive_test_file(
+                file_bytes,
+                res.filename or "uploaded_image",
+                language=doc_lang,
+                batch="ui_manual",
+            )
+            get_db().upsert_ocr_test_record(
+                document_id=db_doc.id,
+                original_filename=res.filename or "uploaded_image",
+                archive_path=arch_path,
+                file_hash=arch_hash,
+                file_size_bytes=len(file_bytes),
+                mime_type=file.content_type or "image/png",
+                selected_language="auto",
+                detected_language=doc_lang,
+                language_confidence=doc_conf,
+                ocr_engine="image_upload",
+                processing_time_ms=round((time.perf_counter() - ingest_t0) * 1000.0, 2),
+                status="ingested",
+                testing_batch="ui_manual",
+            )
+        except Exception as arch_err:
+            logger.warning(f"Failed to archive uploaded image: {arch_err}")
+
         return {
             "document_id": db_doc.id,
             "source_type": "image",
@@ -1563,7 +1821,8 @@ async def ocr_endpoint(
     """Executes OCR on an uploaded image with automatic language detection and persistence."""
     client_ip = current_user.get("client_ip") or "unknown"
     is_authenticated = not bool(current_user.get("is_guest", True))
-    allowed, remaining = auth_service.check_ocr_rate_limit(client_ip, is_authenticated=is_authenticated)
+    guest_uid = current_user.get("id") if (not is_authenticated and current_user.get("has_guest_cookie")) else None
+    allowed, remaining = auth_service.check_ocr_rate_limit(client_ip, is_authenticated=is_authenticated, guest_id=guest_uid)
     if not allowed:
         raise HTTPException(
             status_code=429,
@@ -1606,14 +1865,11 @@ async def ocr_endpoint(
     clean_target = (target_lang or "auto").strip().lower()
     if clean_target in ("auto", "detect", ""):
         lang_code = "auto"
-    elif "hin" in clean_target and "+" not in clean_target:
-        lang_code = "hin"
-    elif "+" in clean_target:
-        lang_code = "eng+hin"
     else:
         lang_code = clean_target
 
     # Run blocking OCR extraction in threadpool
+    ocr_t0 = time.perf_counter()
     ocr_res = await asyncio.to_thread(
         extract_text_from_image,
         img,
@@ -1624,6 +1880,7 @@ async def ocr_endpoint(
 
     # Persist document or update existing document
     if document_id:
+        _assert_owner(get_db().get_document_owner(document_id), current_user, "document")
         resolved_doc_id = document_id
         get_db().update_document_text(resolved_doc_id, ocr_res.extracted_text)
     else:
@@ -1636,6 +1893,7 @@ async def ocr_endpoint(
             detected_language=ocr_res.detected_language or "en",
             language_confidence=ocr_res.language_confidence or 1.0,
             is_mixed_language=ocr_res.is_mixed_language or False,
+            owner_id=current_user.get("id"),
         )
         resolved_doc_id = db_doc.id
 
@@ -1646,9 +1904,42 @@ async def ocr_endpoint(
         except Exception as e:
             logger.warning(f"Failed to persist human review items: {e}")
 
+    try:
+        arch_path, arch_hash = get_db().archive_test_file(
+            content,
+            file.filename or "ocr_notice.png",
+            language=ocr_res.detected_language or clean_target or "en",
+            batch="ui_manual",
+        )
+        get_db().upsert_ocr_test_record(
+            document_id=resolved_doc_id,
+            original_filename=file.filename or "ocr_notice.png",
+            archive_path=arch_path,
+            file_hash=arch_hash,
+            file_size_bytes=len(content),
+            mime_type=file.content_type or "image/png",
+            selected_language=clean_target,
+            detected_language=ocr_res.detected_language or "en",
+            language_confidence=ocr_res.language_confidence or 1.0,
+            ocr_engine=ocr_res.engine_used,
+            processing_time_ms=round((time.perf_counter() - ocr_t0) * 1000.0, 2),
+            status="ocr_failed" if ocr_res.error else "ocr_completed",
+            error_message=ocr_res.error or ocr_res.warning,
+            testing_batch="ui_manual",
+            owner_id=current_user.get("id"),
+            evaluation_result={
+                "char_count": ocr_res.char_count,
+                "line_count": ocr_res.line_count,
+                "confidence_score": ocr_res.confidence_score,
+                "document_quality_score": ocr_res.document_quality_score,
+            },
+        )
+    except Exception as arch_err:
+        logger.warning(f"Failed to archive OCR test record: {arch_err}")
+
     fp = hashlib.sha256(ocr_res.extracted_text.strip().encode("utf-8")).hexdigest() if ocr_res.extracted_text else ""
     if ocr_res.extracted_text:
-        evidence_service.index_notice(ocr_res.extracted_text)
+        evidence_service.index_notice(ocr_res.extracted_text, owner_id=current_user.get("id"))
 
     return OCRResponse(
         extracted_text=ocr_res.extracted_text,
@@ -1680,6 +1971,256 @@ async def ocr_endpoint(
 
 
 # ---------------------------------------------------------
+# Async OCR Job Processing (Phase A Staging)
+# ---------------------------------------------------------
+
+_OCR_JOBS: Dict[str, Dict[str, Any]] = {}
+_OCR_JOBS_LOCK = threading.Lock()
+_MAX_OCR_JOBS = 128
+_OCR_JOB_TTL_SECONDS = max(60, int(os.getenv("OCR_JOB_TTL_SECONDS", "900")))
+_OCR_MAX_CONCURRENT = max(1, int(os.getenv("OCR_MAX_CONCURRENT_JOBS", "2")))
+_OCR_MAX_JOBS_PER_OWNER = max(1, int(os.getenv("OCR_MAX_JOBS_PER_OWNER", "4")))
+_OCR_JOB_SEMAPHORE = threading.BoundedSemaphore(_OCR_MAX_CONCURRENT)
+
+
+def _get_durable_ocr_queue():
+    """Returns a DurableOCRJobQueue bound to the active DatabaseManager instance."""
+    from notice2action.storage.db import get_db
+    from notice2action.storage.durable_state import DurableOCRJobQueue
+
+    db_inst = get_db()
+    queue = getattr(db_inst, "_durable_ocr_queue", None)
+    if queue is None:
+        queue = DurableOCRJobQueue(db_inst, ttl_seconds=_OCR_JOB_TTL_SECONDS)
+        setattr(db_inst, "_durable_ocr_queue", queue)
+    return queue
+
+
+def _serialize_durable_ocr_job(job: Any) -> Dict[str, Any]:
+    """Maps DurableOCRJob status/fields to the public /api/ocr/jobs/{job_id} contract."""
+    status_map = {
+        "completed": "done",
+        "retrying": "pending",
+    }
+    public_status = status_map.get(job.status, job.status)
+    return {
+        "job_id": job.id,
+        "filename": job.filename,
+        "status": public_status,
+        "created_at": job.created_at,
+        "completed_at": job.completed_at,
+        "result": job.result,
+        "error": job.error_message,
+    }
+
+
+def _prune_ocr_jobs_locked(now: Optional[float] = None) -> None:
+    """Removes expired completed jobs without ever evicting active pending/processing jobs."""
+    current = now if now is not None else time.time()
+    expired_keys = [
+        k for k, v in _OCR_JOBS.items()
+        if v.get("status") in ("done", "failed")
+        and (current - float(v.get("completed_at") or v.get("created_at") or 0)) >= _OCR_JOB_TTL_SECONDS
+    ]
+    for k in expired_keys:
+        _OCR_JOBS.pop(k, None)
+
+    if len(_OCR_JOBS) >= _MAX_OCR_JOBS:
+        finished = [k for k, v in _OCR_JOBS.items() if v.get("status") in ("done", "failed")]
+        if finished:
+            oldest_key = min(finished, key=lambda k: _OCR_JOBS[k].get("completed_at") or _OCR_JOBS[k].get("created_at") or 0)
+            _OCR_JOBS.pop(oldest_key, None)
+
+
+@app.post("/api/ocr/jobs", status_code=202)
+async def submit_ocr_job_endpoint(
+    file: UploadFile = File(...),
+    target_lang: str = Form("auto"),
+    enhance_contrast: bool = Form(True),
+    engine: Optional[str] = Form(None),
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
+    current_user: Dict[str, Any] = Depends(get_current_user_or_guest),
+):
+    """Validates an image upload and queues bounded asynchronous OCR extraction (returns 202 + job_id)."""
+    client_ip = current_user.get("client_ip") or "unknown"
+    is_guest = bool(current_user.get("is_guest"))
+    if is_guest:
+        guest_rate_id = current_user.get("id") if current_user.get("has_guest_cookie") else None
+        allowed, _ = auth_service.consume_guest_quota(client_ip, guest_id=guest_rate_id)
+        if not allowed:
+            raise HTTPException(
+                status_code=429,
+                detail="Guest OCR quota exceeded. Please sign in or try again shortly.",
+            )
+
+    max_bytes = config.max_upload_size_mb * 1024 * 1024
+    content = await file.read()
+    if len(content) == 0:
+        raise HTTPException(status_code=400, detail="The uploaded file is empty (0 bytes).")
+    if len(content) > max_bytes:
+        raise HTTPException(
+            status_code=413,
+            detail=f"File size exceeds maximum allowed limit of {config.max_upload_size_mb} MB.",
+        )
+    try:
+        safe_name, file_type = validate_uploaded_file(file.filename or "image.png", content)
+        if file_type != "image":
+            raise HTTPException(
+                status_code=400,
+                detail=f"Uploaded file for OCR must be an image format. Detected: {file_type}",
+            )
+    except HTTPException:
+        raise
+    except SecurityValidationError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    owner_id = current_user.get("id") or "anonymous"
+    clean_target = (target_lang or "auto").strip().lower()
+    now = time.time()
+    ocr_queue = _get_durable_ocr_queue()
+    ocr_queue.cleanup_expired_jobs(now=now)
+
+    with _OCR_JOBS_LOCK:
+        _prune_ocr_jobs_locked(now)
+        active_for_owner = sum(
+            1 for v in _OCR_JOBS.values()
+            if v.get("owner_id") == owner_id and v.get("status") in ("pending", "processing")
+        )
+        if active_for_owner >= _OCR_MAX_JOBS_PER_OWNER:
+            raise HTTPException(
+                status_code=429,
+                detail=f"Too many active OCR jobs ({_OCR_MAX_JOBS_PER_OWNER} max per user). Wait for a job to finish.",
+            )
+        if len(_OCR_JOBS) >= _MAX_OCR_JOBS:
+            raise HTTPException(
+                status_code=503,
+                detail="OCR job queue is temporarily full. Please retry shortly.",
+            )
+
+    durable_job = ocr_queue.enqueue(
+        owner_id=owner_id,
+        filename=safe_name,
+        target_lang=clean_target,
+        enhance_contrast=enhance_contrast,
+        engine=engine,
+        idempotency_key=idempotency_key,
+    )
+    job_id = durable_job.id
+
+    if durable_job.status in ("completed", "failed"):
+        return {
+            "job_id": job_id,
+            "status": "done" if durable_job.status == "completed" else "failed",
+            "poll_url": f"/api/ocr/jobs/{job_id}",
+        }
+
+    with _OCR_JOBS_LOCK:
+        if job_id in _OCR_JOBS:
+            return {
+                "job_id": job_id,
+                "status": _OCR_JOBS[job_id].get("status", "pending"),
+                "poll_url": f"/api/ocr/jobs/{job_id}",
+            }
+        _OCR_JOBS[job_id] = {
+            "job_id": job_id,
+            "owner_id": owner_id,
+            "filename": safe_name,
+            "status": "pending",
+            "created_at": durable_job.created_at or now,
+            "completed_at": None,
+            "result": None,
+            "error": None,
+        }
+
+    def _run_job() -> None:
+        with _OCR_JOB_SEMAPHORE:
+            with _OCR_JOBS_LOCK:
+                if job_id in _OCR_JOBS:
+                    _OCR_JOBS[job_id]["status"] = "processing"
+            try:
+                from notice2action.storage.db import get_db
+                db_inst = get_db()
+                conn = db_inst.get_connection()
+                now_ts = time.time()
+                with conn:
+                    conn.execute(
+                        "UPDATE ocr_jobs SET status = 'processing', worker_id = ?, updated_at = ?, started_at = ? "
+                        "WHERE id = ? AND status IN ('pending', 'retrying')",
+                        (f"api-thread-{threading.get_ident()}", now_ts, now_ts, job_id),
+                    )
+            except Exception as exc:
+                logger.debug("Durable OCR job %s processing update warning: %s", job_id, exc)
+
+            try:
+                img = Image.open(io.BytesIO(content)).convert("RGB")
+                ocr_res = extract_text_from_image(
+                    img,
+                    target_lang=clean_target,
+                    apply_preprocessing=enhance_contrast,
+                    engine_name=engine,
+                )
+                result_payload = {
+                    "extracted_text": ocr_res.extracted_text,
+                    "confidence_score": ocr_res.confidence_score,
+                    "engine_used": ocr_res.engine_used,
+                    "detected_language": ocr_res.detected_language,
+                    "line_count": ocr_res.line_count,
+                    "char_count": ocr_res.char_count,
+                    "is_uncertain": ocr_res.is_uncertain,
+                    "uncertain_spans": ocr_res.uncertain_spans,
+                }
+                if ocr_res.error:
+                    ocr_queue.fail_job(job_id, "OCR processing failed.", retryable=False)
+                else:
+                    ocr_queue.complete_job(job_id, result_payload)
+
+                with _OCR_JOBS_LOCK:
+                    if job_id in _OCR_JOBS:
+                        _OCR_JOBS[job_id]["status"] = "failed" if ocr_res.error else "done"
+                        _OCR_JOBS[job_id]["completed_at"] = time.time()
+                        _OCR_JOBS[job_id]["error"] = "OCR processing failed." if ocr_res.error else None
+                        _OCR_JOBS[job_id]["result"] = result_payload
+            except Exception as exc:
+                logger.warning("Async OCR job %s failed: %s", job_id, exc)
+                try:
+                    ocr_queue.fail_job(job_id, "OCR processing failed unexpectedly.", retryable=False)
+                except Exception:
+                    pass
+                with _OCR_JOBS_LOCK:
+                    if job_id in _OCR_JOBS:
+                        _OCR_JOBS[job_id]["status"] = "failed"
+                        _OCR_JOBS[job_id]["completed_at"] = time.time()
+                        _OCR_JOBS[job_id]["error"] = "OCR processing failed unexpectedly."
+
+    threading.Thread(target=_run_job, daemon=True).start()
+    return {"job_id": job_id, "status": "pending", "poll_url": f"/api/ocr/jobs/{job_id}"}
+
+
+@app.get("/api/ocr/jobs/{job_id}")
+async def get_ocr_job_status_endpoint(
+    job_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user_or_guest),
+):
+    """Returns status and result for an async OCR job (strictly owner-checked)."""
+    with _OCR_JOBS_LOCK:
+        _prune_ocr_jobs_locked()
+        job = _OCR_JOBS.get(job_id)
+        if job:
+            job_copy = dict(job)
+            _assert_owner(job_copy.get("owner_id"), current_user, "OCR job")
+            job_copy.pop("owner_id", None)
+            return job_copy
+
+    try:
+        durable_job = _get_durable_ocr_queue().get_job_for_owner(job_id, current_user.get("id") or "")
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="Access denied to this OCR job.")
+    if not durable_job:
+        raise HTTPException(status_code=404, detail="OCR job not found.")
+    return _serialize_durable_ocr_job(durable_job)
+
+
+# ---------------------------------------------------------
 # Human Review System Endpoints
 # ---------------------------------------------------------
 
@@ -1690,7 +2231,25 @@ async def get_document_review_items_endpoint(
     current_user: Dict[str, Any] = Depends(get_current_user_or_guest),
 ):
     """Fetches persistent human review items and metrics for a document."""
+    if not get_db().document_exists(document_id):
+        raise HTTPException(status_code=404, detail="Document not found.")
+    _assert_owner(get_db().get_document_owner(document_id), current_user, "document")
     res = get_db().get_human_review_items(document_id, status=status)
+    return res
+
+
+@app.post("/api/documents/{document_id}/review-items/apply")
+async def apply_document_review_corrections_endpoint(
+    document_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user_or_guest),
+):
+    """Applies all corrected review items to canonical document text, keeping raw OCR text intact."""
+    if not get_db().document_exists(document_id):
+        raise HTTPException(status_code=404, detail="Document not found.")
+    _assert_owner(get_db().get_document_owner(document_id), current_user, "document")
+    res = get_db().apply_review_corrections(document_id)
+    if "error" in res:
+        raise HTTPException(status_code=404, detail=res["error"])
     return res
 
 
@@ -1702,23 +2261,14 @@ async def update_document_review_item_endpoint(
     current_user: Dict[str, Any] = Depends(get_current_user_or_guest),
 ):
     """Updates status ('pending', 'corrected', 'verified', 'ignored') and corrected text."""
+    if not get_db().document_exists(document_id):
+        raise HTTPException(status_code=404, detail="Document not found.")
+    _assert_owner(get_db().get_document_owner(document_id), current_user, "document")
     item_status = payload.get("status", "pending")
     corrected_text = payload.get("corrected_text")
     res = get_db().update_human_review_item(item_id, status=item_status, corrected_text=corrected_text)
     if not res:
         raise HTTPException(status_code=404, detail="Review item not found.")
-    return res
-
-
-@app.post("/api/documents/{document_id}/review-items/apply")
-async def apply_document_review_corrections_endpoint(
-    document_id: str,
-    current_user: Dict[str, Any] = Depends(get_current_user_or_guest),
-):
-    """Applies all corrected review items to canonical document text, keeping raw OCR text intact."""
-    res = get_db().apply_review_corrections(document_id)
-    if "error" in res:
-        raise HTTPException(status_code=404, detail=res["error"])
     return res
 
 
@@ -1748,6 +2298,38 @@ async def ocr_detect_language_endpoint(
         }
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Language detection failed: {e}")
+
+
+@app.get("/api/ocr/languages")
+def get_ocr_languages_endpoint():
+    """
+    Returns full coverage and readiness metadata across all 22 Indian Scheduled Languages
+    plus English, detailing installed local models, adapter status, and recognition capabilities.
+    """
+    from notice2action.coverage_registry import get_all_coverage_items, get_coverage_summary
+    from notice2action.ocr import get_available_tesseract_languages
+
+    installed_tess = set(get_available_tesseract_languages())
+    items = []
+    for item in get_all_coverage_items():
+        d = item.to_dict()
+        model_stem = item.primary_model.replace(".traineddata", "")
+        is_installed = (
+            model_stem in installed_tess
+            or item.code == "en"
+            or (item.script == "Devanagari" and "hin" in installed_tess)
+        )
+        d["model_installed"] = is_installed
+        if is_installed and d["status"] == "adapter_ready_model_needed":
+            d["status"] = "supported_installed"
+        items.append(d)
+
+    summary = get_coverage_summary()
+    return {
+        "languages": items,
+        "summary": summary,
+        "available_tesseract_languages": sorted(list(installed_tess)),
+    }
 
 
 
@@ -1783,7 +2365,10 @@ def search_evidence_endpoint(payload: EvidenceSearchRequest) -> List[EvidenceCit
 
 @app.get("/api/evidence/{fingerprint}")
 
-def get_evidence_endpoint(fingerprint: str):
+def get_evidence_endpoint(
+    fingerprint: str,
+    current_user: Dict[str, Any] = Depends(get_current_user_or_guest),
+):
 
     """Retrieves stored evidence index for a notice fingerprint."""
 
@@ -1793,6 +2378,8 @@ def get_evidence_endpoint(fingerprint: str):
 
         raise HTTPException(status_code=404, detail="Evidence index not found for fingerprint.")
 
+    _assert_owner(getattr(store, "owner_id", None), current_user, "evidence")
+
     return store
 
 
@@ -1801,7 +2388,10 @@ def get_evidence_endpoint(fingerprint: str):
 
 @app.get("/api/session/{session_id}")
 
-def get_session_endpoint(session_id: str):
+def get_session_endpoint(
+    session_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user_or_guest),
+):
 
     """Retrieves stored state for an isolated session."""
 
@@ -1810,6 +2400,10 @@ def get_session_endpoint(session_id: str):
     if not session:
 
         raise HTTPException(status_code=404, detail="Session not found.")
+
+    owner_id = session.metadata.get("owner_id") if getattr(session, "metadata", None) else None
+
+    _assert_owner(owner_id, current_user, "session")
 
     return session
 
@@ -1849,11 +2443,15 @@ async def analyze_endpoint(
 
         raise HTTPException(status_code=422, detail="Notice text cannot be empty.")
 
+    _require_external_ai_consent(payload.provider, payload.external_ai_consent)
+
 
 
     if is_guest:
 
-        allowed, remaining = auth_service.consume_guest_quota(client_ip)
+        guest_rate_id = current_user.get("id") if current_user.get("has_guest_cookie") else None
+
+        allowed, remaining = auth_service.consume_guest_quota(client_ip, guest_id=guest_rate_id)
 
         if not allowed:
 
@@ -1887,7 +2485,7 @@ async def analyze_endpoint(
 
         # Index document in EvidenceService
 
-        evidence_service.index_notice(text)
+        evidence_service.index_notice(text, owner_id=current_user.get("id"))
 
         fp = hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -2011,6 +2609,10 @@ async def analyze_endpoint(
 
         # Create or update session state
 
+        if payload.session_id:
+
+            _get_owned_session(payload.session_id, current_user)
+
         s_id = payload.session_id or str(uuid.uuid4())
 
         session_store.update_session(s_id, {
@@ -2037,6 +2639,8 @@ async def analyze_endpoint(
 
             "localized_checklist": localized_checklist.model_dump(),
 
+            "metadata": {"owner_id": current_user.get("id")},
+
         })
 
 
@@ -2052,6 +2656,10 @@ async def analyze_endpoint(
         # Save analysis & checklist persistently in SQLite
 
         db = get_db()
+
+        if payload.document_id:
+
+            _assert_owner(db.get_document_owner(payload.document_id), current_user, "document")
 
         db_doc = db.save_document(
 
@@ -2069,9 +2677,11 @@ async def analyze_endpoint(
 
             doc_id=payload.document_id,
 
+            owner_id=current_user.get("id"),
+
         )
 
-        db.save_analysis(
+        analysis_rec = db.save_analysis(
 
             session_id=s_id,
 
@@ -2098,6 +2708,20 @@ async def analyze_endpoint(
             inference_duration=duration,
 
         )
+
+        try:
+            db.upsert_ocr_test_record(
+                document_id=db_doc.id,
+                analysis_id=analysis_rec.id,
+                original_filename=db_doc.filename or "notice.txt",
+                detected_language=src_lang,
+                model_used=payload.provider or config.llm_provider,
+                analysis_duration_s=round(duration, 2),
+                status="analyzed",
+                testing_batch="ui_manual",
+            )
+        except Exception as arch_err:
+            logger.warning(f"Failed to link analysis to ocr_test_records: {arch_err}")
 
 
 
@@ -2165,7 +2789,9 @@ async def analyze_endpoint(
 
         if is_guest:
 
-            auth_service.refund_guest_quota(client_ip)
+            guest_rate_id = current_user.get("id") if current_user.get("has_guest_cookie") else None
+
+            auth_service.refund_guest_quota(client_ip, guest_id=guest_rate_id)
 
         raise
 
@@ -2177,7 +2803,9 @@ async def analyze_endpoint(
 
         if is_guest:
 
-            auth_service.refund_guest_quota(client_ip)
+            guest_rate_id = current_user.get("id") if current_user.get("has_guest_cookie") else None
+
+            auth_service.refund_guest_quota(client_ip, guest_id=guest_rate_id)
 
         logger.error(f"Analysis pipeline error: {e}", exc_info=True)
 
@@ -2215,7 +2843,9 @@ def get_active_requests_status():
 
 @app.post("/api/ollama/unload")
 
-def unload_ollama_endpoint():
+def unload_ollama_endpoint(
+    current_user: Dict[str, Any] = Depends(require_operator_in_production),
+):
 
     """Explicitly unloads the Ollama model from VRAM/RAM if no analyses are active."""
     if config.llm_provider != "ollama":
@@ -2243,7 +2873,10 @@ def unload_ollama_endpoint():
 
 @app.post("/api/confirm", response_model=ConfirmFactResponse)
 
-def confirm_fact_endpoint(payload: ConfirmFactRequest):
+def confirm_fact_endpoint(
+    payload: ConfirmFactRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user_or_guest),
+):
 
     """Updates an uncertain fact with user confirmation/correction and refreshes dependent summaries and checklists."""
 
@@ -2293,6 +2926,8 @@ def confirm_fact_endpoint(payload: ConfirmFactRequest):
 
     checklist_en = generate_action_checklist(sn)
 
+    _require_external_ai_consent(None, payload.external_ai_consent)
+
     summary_hi = translate_summary(summary_en, target_lang="hi", client=None)
 
     checklist_hi = translate_checklist(checklist_en, target_lang="hi", client=None)
@@ -2311,7 +2946,7 @@ def confirm_fact_endpoint(payload: ConfirmFactRequest):
 
     if payload.session_id:
 
-        session = session_store.get_session(payload.session_id)
+        session = _get_owned_session(payload.session_id, current_user)
 
         if session:
 
@@ -2369,7 +3004,10 @@ def get_languages_endpoint():
 
 @app.post("/api/summary/reading-level", response_model=ReadingLevelResponse)
 
-def reading_level_endpoint(payload: ReadingLevelRequest):
+def reading_level_endpoint(
+    payload: ReadingLevelRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user_or_guest),
+):
 
     """Generates plain language summary tailored to the requested reading level."""
 
@@ -2395,6 +3033,8 @@ def reading_level_endpoint(payload: ReadingLevelRequest):
 
     else:
 
+        _require_external_ai_consent(None, payload.external_ai_consent)
+
         localized_summary = translate_summary(summary_en, target_lang=req_lang, client=None)
 
 
@@ -2403,7 +3043,7 @@ def reading_level_endpoint(payload: ReadingLevelRequest):
 
     if payload.session_id:
 
-        sess = session_store.get_session(payload.session_id)
+        sess = _get_owned_session(payload.session_id, current_user)
 
         if sess:
 
@@ -2449,6 +3089,10 @@ class TranslateNoticeRequest(BaseModel):
     structured_notice: Optional[StructuredNotice] = None
     summary_en: Optional[PlainLanguageSummary] = None
     checklist_en: Optional[ActionChecklist] = None
+    external_ai_consent: bool = Field(
+        default=False,
+        description="Explicit user consent to send notice content to an external AI provider.",
+    )
 
 
 class TranslateNoticeResponse(BaseModel):
@@ -2463,7 +3107,11 @@ class TranslateNoticeResponse(BaseModel):
 
 
 @app.post("/api/translate-notice", response_model=TranslateNoticeResponse)
-async def translate_notice_endpoint(payload: TranslateNoticeRequest, request: Request):
+async def translate_notice_endpoint(
+    payload: TranslateNoticeRequest,
+    request: Request,
+    current_user: Dict[str, Any] = Depends(get_current_user_or_guest),
+):
     """
     Translates an already-analyzed notice into the selected target language.
     Translates summary, checklist, and structured notice while strictly preserving
@@ -2478,9 +3126,9 @@ async def translate_notice_endpoint(payload: TranslateNoticeRequest, request: Re
     structured_notice = payload.structured_notice
     fingerprint = payload.fingerprint
 
-    # Resolve from session if not provided in payload
+    # Resolve from session if not provided in payload (strictly owner-checked)
     if payload.session_id and (not summary_en or not checklist_en):
-        session = session_store.get_session(payload.session_id)
+        session = _get_owned_session(payload.session_id, current_user)
         if session:
             if not summary_en and session.summary_en:
                 summary_en = PlainLanguageSummary(**session.summary_en)
@@ -2496,6 +3144,8 @@ async def translate_notice_endpoint(payload: TranslateNoticeRequest, request: Re
             status_code=400,
             detail="Missing summary_en or checklist_en in request and no active session found."
         )
+
+    _require_external_ai_consent(None, payload.external_ai_consent)
 
     llm = None
     try:
@@ -2515,7 +3165,7 @@ async def translate_notice_endpoint(payload: TranslateNoticeRequest, request: Re
     )
 
     if payload.session_id:
-        session = session_store.get_session(payload.session_id)
+        session = _get_owned_session(payload.session_id, current_user)
         if session:
             session_store.update_session(payload.session_id, {
                 "target_language": req_lang,
@@ -2557,7 +3207,9 @@ async def followup_endpoint(
 
     if is_guest:
 
-        allowed, remaining = auth_service.check_guest_rate_limit(client_ip, increment=False)
+        guest_rate_id = current_user.get("id") if current_user.get("has_guest_cookie") else None
+
+        allowed, remaining = auth_service.check_guest_rate_limit(client_ip, increment=False, guest_id=guest_rate_id)
 
         if not allowed:
 
@@ -2587,6 +3239,8 @@ async def followup_endpoint(
 
 
 
+    _require_external_ai_consent(None, payload.external_ai_consent)
+
     assistant = FollowUpAssistant()
 
     answer = await asyncio.to_thread(assistant.answer_question, q, text, target_lang=payload.target_language)
@@ -2597,7 +3251,7 @@ async def followup_endpoint(
 
     if payload.session_id:
 
-        session = session_store.get_session(payload.session_id)
+        session = _get_owned_session(payload.session_id, current_user)
 
         if session:
 
@@ -2773,7 +3427,10 @@ def tts_endpoint(payload: TTSRequest):
 
 @app.post("/api/relationships/detect", response_model=NoticeRelationship)
 
-async def detect_relationship_endpoint(payload: DetectRelationshipRequest):
+async def detect_relationship_endpoint(
+    payload: DetectRelationshipRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user_or_guest),
+):
 
     """Detects official relationship (AMENDMENT, EXTENSION, CANCELLATION, etc.) between two notices."""
 
@@ -2789,7 +3446,7 @@ async def detect_relationship_endpoint(payload: DetectRelationshipRequest):
 
     if payload.source_session_id and not src_text:
 
-        sess = session_store.get_session(payload.source_session_id)
+        sess = _get_owned_session(payload.source_session_id, current_user)
 
         if sess:
 
@@ -2797,7 +3454,7 @@ async def detect_relationship_endpoint(payload: DetectRelationshipRequest):
 
     if payload.target_session_id and not tgt_text:
 
-        sess = session_store.get_session(payload.target_session_id)
+        sess = _get_owned_session(payload.target_session_id, current_user)
 
         if sess:
 
@@ -2833,7 +3490,10 @@ async def detect_relationship_endpoint(payload: DetectRelationshipRequest):
 
 @app.post("/api/compare/revisions", response_model=RevisionLedger)
 
-async def compare_revision_ledger_endpoint(payload: CompareNoticesRequest):
+async def compare_revision_ledger_endpoint(
+    payload: CompareNoticesRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user_or_guest),
+):
 
     """
 
@@ -2859,7 +3519,7 @@ async def compare_revision_ledger_endpoint(payload: CompareNoticesRequest):
 
     if payload.source_session_id:
 
-        sess = session_store.get_session(payload.source_session_id)
+        sess = _get_owned_session(payload.source_session_id, current_user)
 
         if sess:
 
@@ -2879,7 +3539,7 @@ async def compare_revision_ledger_endpoint(payload: CompareNoticesRequest):
 
     if payload.target_session_id:
 
-        sess = session_store.get_session(payload.target_session_id)
+        sess = _get_owned_session(payload.target_session_id, current_user)
 
         if sess:
 
@@ -2896,6 +3556,9 @@ async def compare_revision_ledger_endpoint(payload: CompareNoticesRequest):
                     pass
 
 
+
+    if src_notice is None or tgt_notice is None:
+        _require_external_ai_consent(None, payload.external_ai_consent)
 
     analyzer = NoticeAnalyzer()
 
@@ -2955,7 +3618,10 @@ async def compare_revision_ledger_endpoint(payload: CompareNoticesRequest):
 
 @app.post("/api/eligibility/extract-criteria", response_model=List[EligibilityCriterion])
 
-async def extract_criteria_endpoint(payload: ExtractCriteriaRequest):
+async def extract_criteria_endpoint(
+    payload: ExtractCriteriaRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user_or_guest),
+):
 
     """Extracts machine-evaluable eligibility criteria from an analyzed notice or raw text."""
 
@@ -2963,7 +3629,7 @@ async def extract_criteria_endpoint(payload: ExtractCriteriaRequest):
 
     if payload.session_id:
 
-        sess = session_store.get_session(payload.session_id)
+        sess = _get_owned_session(payload.session_id, current_user)
 
         if sess and sess.structured_notice:
 
@@ -2998,6 +3664,8 @@ async def extract_criteria_endpoint(payload: ExtractCriteriaRequest):
                 notice = cached.model_copy(deep=True)
 
         if notice is None:
+
+            _require_external_ai_consent(None, payload.external_ai_consent)
 
             analyzer = NoticeAnalyzer()
 
@@ -3015,7 +3683,10 @@ async def extract_criteria_endpoint(payload: ExtractCriteriaRequest):
 
 @app.post("/api/eligibility/check", response_model=EligibilityAssessment)
 
-async def evaluate_eligibility_endpoint(payload: EvaluateEligibilityRequest):
+async def evaluate_eligibility_endpoint(
+    payload: EvaluateEligibilityRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user_or_guest),
+):
 
     """
 
@@ -3029,7 +3700,7 @@ async def evaluate_eligibility_endpoint(payload: EvaluateEligibilityRequest):
 
     if payload.session_id:
 
-        sess = session_store.get_session(payload.session_id)
+        sess = _get_owned_session(payload.session_id, current_user)
 
         if sess and sess.structured_notice:
 
@@ -3064,6 +3735,8 @@ async def evaluate_eligibility_endpoint(payload: EvaluateEligibilityRequest):
                 notice = cached.model_copy(deep=True)
 
         if notice is None:
+
+            _require_external_ai_consent(None, payload.external_ai_consent)
 
             analyzer = NoticeAnalyzer()
 
@@ -3175,7 +3848,10 @@ async def evaluate_personal_impact_endpoint(payload: EvaluatePersonalImpactReque
 
 @app.post("/api/actions/generate", response_model=PersonalizedActionPlan)
 
-async def generate_action_plan_endpoint(payload: GenerateActionPlanRequest):
+async def generate_action_plan_endpoint(
+    payload: GenerateActionPlanRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user_or_guest),
+):
 
     """
 
@@ -3187,11 +3863,11 @@ async def generate_action_plan_endpoint(payload: GenerateActionPlanRequest):
 
     notice_text = payload.notice_text or ""
 
-    if payload.session_id and not notice_text:
+    if payload.session_id:
 
-        sess = session_store.get_session(payload.session_id)
+        sess = _get_owned_session(payload.session_id, current_user)
 
-        if sess:
+        if sess and not notice_text:
 
             notice_text = sess.raw_notice_text
 
@@ -3383,7 +4059,10 @@ def get_demo_library_endpoint(
 
 @app.post("/api/demo-library/{demo_id}/load")
 
-def load_demo_library_item_endpoint(demo_id: str):
+def load_demo_library_item_endpoint(
+    demo_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user_or_guest),
+):
 
     """Loads an actual version-controlled demo file and runs the ingestion pipeline."""
 
@@ -3421,7 +4100,7 @@ def load_demo_library_item_endpoint(demo_id: str):
 
     if raw_text:
 
-        evidence_service.index_notice(raw_text)
+        evidence_service.index_notice(raw_text, owner_id=current_user.get("id"))
 
 
 
@@ -3446,6 +4125,8 @@ def load_demo_library_item_endpoint(demo_id: str):
         language_confidence=det.confidence if det else 1.0,
 
         is_mixed_language=det.is_mixed if det else False,
+
+        owner_id=current_user.get("id"),
 
     )
 
@@ -3528,8 +4209,91 @@ def list_saved_documents_endpoint(
     if not allowed_doc_ids:
         return []
 
-    docs = get_db().list_documents(limit=limit, offset=offset)
-    return [d.to_dict() for d in docs if d.id in allowed_doc_ids]
+    all_docs = get_db().list_documents(limit=5000, offset=0)
+    user_docs = [d.to_dict() for d in all_docs if d.id in allowed_doc_ids]
+    return user_docs[offset : offset + limit]
+
+
+@app.get("/api/test-archive")
+def list_ocr_test_archive_endpoint(
+    language: Optional[str] = None,
+    batch: Optional[str] = None,
+    limit: int = 100,
+    offset: int = 0,
+    current_user: Dict[str, Any] = Depends(get_current_user_or_guest),
+):
+    """Lists archived OCR test notices: public curated demos for guests, plus own records for authenticated users."""
+    records = get_db().list_ocr_test_records(
+        language=language,
+        batch=batch,
+        limit=min(max(limit, 1), 500),
+        offset=max(offset, 0),
+        owner_id=current_user.get("id") if not current_user.get("is_guest", True) else None,
+        include_all=bool(current_user.get("is_admin", False)),
+    )
+    return {"total": len(records), "records": records}
+
+
+def _assert_archive_record_access(rec: Dict[str, Any], current_user: Dict[str, Any]) -> None:
+    """Enforces public-curated-demo vs private-upload access on archived test records."""
+    if rec.get("testing_batch") == "language_validation":
+        return
+    if current_user.get("is_admin", False):
+        return
+    owner_id = rec.get("owner_id")
+    if owner_id and owner_id == current_user.get("id"):
+        return
+    if current_user.get("is_guest", True):
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required to access private archived notices.",
+        )
+    raise HTTPException(
+        status_code=403,
+        detail="You do not have permission to access this archived notice.",
+    )
+
+
+@app.get("/api/test-archive/{record_id}")
+def get_ocr_test_archive_detail_endpoint(
+    record_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user_or_guest),
+):
+    """Retrieves a permanently archived OCR test notice along with extracted OCR text and linked AI analysis."""
+    rec = get_db().get_ocr_test_record(record_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Archived test record not found.")
+    _assert_archive_record_access(rec, current_user)
+    return rec
+
+
+@app.get("/api/test-archive/{record_id}/file")
+def get_ocr_test_archive_file_endpoint(
+    record_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user_or_guest),
+):
+    """Downloads or previews the preserved original PDF/image for an archived OCR test record."""
+    rec = get_db().get_ocr_test_record(record_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Archived test record not found.")
+    _assert_archive_record_access(rec, current_user)
+    arch_path = rec.get("archive_path") or rec.get("document_file_path")
+    if not arch_path:
+        raise HTTPException(status_code=404, detail="Original file path not recorded for this test record.")
+    p = Path(arch_path)
+    if not p.is_absolute():
+        p = Path.cwd() / p
+    if not p.exists() or not p.is_file():
+        get_db().ensure_local_file(p, expected_sha256=rec.get("file_hash"))
+    if not p.exists() or not p.is_file():
+        raise HTTPException(status_code=404, detail="Archived original file not found on disk.")
+    mime = rec.get("mime_type") or "application/octet-stream"
+    safe_dl_name = Path(rec.get("original_filename") or p.name).name
+    return Response(
+        content=p.read_bytes(),
+        media_type=mime,
+        headers={"Content-Disposition": f'inline; filename="{safe_dl_name}"'},
+    )
 
 
 @app.post("/api/checklist/{item_id}/toggle")
@@ -3539,6 +4303,7 @@ def toggle_checklist_item_endpoint(
     current_user: Dict[str, Any] = Depends(get_current_user_or_guest),
 ):
     """Persistently updates the completion state of an action checklist item in SQLite."""
+    _assert_owner(get_db().get_checklist_item_owner(item_id), current_user, "checklist item")
     completed = bool(payload.get("completed", payload.get("is_completed", False)))
     user_id = current_user.get("id")
     if user_id and not current_user.get("is_guest"):
@@ -4046,8 +4811,10 @@ async def toggle_user_checklist_progress_endpoint(
     """Persists checklist item completion state strictly under authenticated user ID."""
     user_id = current_user["id"]
     completed = bool(payload.get("completed", payload.get("is_completed", True)))
+    if get_db().checklist_item_exists(item_id):
+        _assert_owner(get_db().get_checklist_item_owner(item_id), current_user, "checklist item")
+        get_db().set_checklist_item_completed(item_id=item_id, completed=completed)
     get_db().set_user_checklist_progress(user_id=user_id, item_id=item_id, completed=completed)
-    get_db().set_checklist_item_completed(item_id=item_id, completed=completed)
     return {
         "status": "success",
         "user_id": user_id,

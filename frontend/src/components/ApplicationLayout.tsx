@@ -9,6 +9,8 @@ import { OriginalNoticeViewerModal } from './OriginalNoticeViewerModal';
 import { EvidenceInspectorDrawer } from './EvidenceInspectorDrawer';
 import { VoiceGuidanceBar } from './VoiceGuidanceBar';
 import { MobileBottomNav } from './MobileBottomNav';
+import { CinematicBackdrop } from './CinematicBackdrop';
+import { ExternalAiConsentModal } from './ExternalAiConsentModal';
 
 import { AuthPageView } from '../views/AuthPageView';
 
@@ -55,7 +57,7 @@ export const ApplicationLayout: React.FC = () => {
     : accessibilityPrefs?.highContrast
     ? 'bg-slate-900 text-white font-medium high-contrast'
     : accessibilityPrefs?.warmBackground
-    ? 'bg-[#FAF6EE] text-[#1D1E20]'
+    ? 'theme-warm bg-[#FAF6EE] text-[#1D1E20]'
     : 'bg-[#F5F8FA] text-[#12233D]';
 
   const motionClass = accessibilityPrefs?.reducedMotion ? 'motion-reduce' : '';
@@ -96,23 +98,27 @@ export const ApplicationLayout: React.FC = () => {
   }
 
   return (
-    <div className={`min-h-screen flex flex-col font-sans selection:bg-[#08785D] selection:text-white pb-20 md:pb-12 overflow-x-hidden w-full ${themeClass} ${textSizeClass} ${lineSpacingClass} ${motionClass}`}>
-      <Header />
-      <div className="flex flex-1 overflow-hidden min-w-0 w-full">
-        <Sidebar />
-        <main className="flex-1 overflow-y-auto p-3 sm:p-5 md:p-8 max-w-7xl mx-auto w-full min-w-0">
-          <ErrorBoundary key={activeTab}>
-            <Suspense fallback={<ViewLoadingFallback />}>
-              {renderActiveView()}
-            </Suspense>
-          </ErrorBoundary>
-        </main>
+    <div className={`relative min-h-screen flex flex-col font-sans selection:bg-[#08785D] selection:text-white pb-20 md:pb-12 overflow-x-hidden w-full ${themeClass} ${textSizeClass} ${lineSpacingClass} ${motionClass}`}>
+      <CinematicBackdrop />
+      <div className="relative z-10 flex flex-col flex-1 min-h-screen w-full">
+        <Header />
+        <div className="flex flex-1 overflow-hidden min-w-0 w-full">
+          <Sidebar />
+          <main className="flex-1 overflow-y-auto p-3 sm:p-5 md:p-8 max-w-7xl mx-auto w-full min-w-0">
+            <ErrorBoundary key={activeTab}>
+              <Suspense fallback={<ViewLoadingFallback />}>
+                {renderActiveView()}
+              </Suspense>
+            </ErrorBoundary>
+          </main>
+        </div>
       </div>
       <MobileBottomNav />
       <AnalysisProgressModal />
       <ConfirmationModal />
       <OriginalNoticeViewerModal />
       <EvidenceInspectorDrawer />
+      <ExternalAiConsentModal />
       <VoiceGuidanceBar />
     </div>
   );

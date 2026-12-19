@@ -352,26 +352,35 @@ class TestReadingLevelAPIEndpoint:
             assert data["summary_en"]["about"]
 
     def test_api_endpoint_session_store_synchronization(self, client):
+        from notice2action.api.server import app
+        from notice2action.api.auth_routes import get_current_user_or_guest
+
         notice = _create_comprehensive_synthetic_notice()
         session_id = "test_reading_level_session_123"
+        owner = {"id": "user-rl-1", "email": "rl@example.com", "is_guest": False}
 
-        # Initialize session in store
+        # Initialize session in store with owner metadata
         session_store.update_session(session_id, {
             "raw_notice_text": "Sample text",
             "reading_level": "standard",
             "structured_notice": notice.model_dump(),
+            "metadata": {"owner_id": owner["id"]},
         })
 
-        # Request detailed summary with session_id
-        resp = client.post(
-            "/api/summary/reading-level",
-            json={
-                "structured_notice": notice.model_dump(),
-                "reading_level": "detailed",
-                "session_id": session_id,
-            },
-        )
-        assert resp.status_code == 200
+        app.dependency_overrides[get_current_user_or_guest] = lambda: owner
+        try:
+            # Request detailed summary with session_id
+            resp = client.post(
+                "/api/summary/reading-level",
+                json={
+                    "structured_notice": notice.model_dump(),
+                    "reading_level": "detailed",
+                    "session_id": session_id,
+                },
+            )
+            assert resp.status_code == 200
+        finally:
+            app.dependency_overrides.pop(get_current_user_or_guest, None)
 
         # Verify session store was updated
         sess = session_store.get_session(session_id)

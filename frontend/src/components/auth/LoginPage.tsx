@@ -49,7 +49,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       const res = await loginAccount({
         email: cleanEmail,
         password,
-        rememberMe: true,
+        rememberMe,
       });
 
       if (res.user) {

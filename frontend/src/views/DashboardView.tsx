@@ -347,7 +347,7 @@ export const DashboardView: React.FC = () => {
   return (
     <div className="space-y-6 sm:space-y-8 animate-fadeIn pb-10">
       {/* 1. Header Banner & Citizen Welcome Strip */}
-      <section className="relative overflow-hidden rounded-2xl sm:rounded-3xl bg-white border border-[#E1E7EE] p-5 sm:p-7 shadow-xs">
+      <section className="glass-panel relative overflow-hidden rounded-2xl sm:rounded-3xl border p-5 sm:p-7 shadow-xs">
         <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
           <div className="space-y-1.5">
             <div className="flex items-center gap-2 flex-wrap">
@@ -376,7 +376,10 @@ export const DashboardView: React.FC = () => {
 
           {/* Tasteful Civic Notice & Deadline Vector Illustration */}
           <div className="hidden lg:flex shrink-0 items-center justify-center py-1">
-            <CivicWelcomeIllustration className="w-36 h-28 drop-shadow-xs" />
+            <div className="glass-card-3d relative rounded-2xl border p-2.5 overflow-hidden">
+              <CivicWelcomeIllustration className="w-36 h-28 drop-shadow-xs" />
+              <div className="absolute inset-x-0 top-1/2 h-0.5 scan-beam pointer-events-none" aria-hidden="true" />
+            </div>
           </div>
 
           {/* Action CTAs */}
@@ -480,13 +483,13 @@ export const DashboardView: React.FC = () => {
         {/* Card 1: Saved Notices */}
         <div
           onClick={() => setActiveTab(9)}
-          className="bg-white border border-[#E1E7EE] hover:border-[#08785D] rounded-2xl p-4 sm:p-5 shadow-xs transition hover:shadow-sm cursor-pointer group"
+          className="glass-card-3d border hover:border-[#08785D] rounded-2xl p-4 sm:p-5 transition hover:-translate-y-0.5 motion-reduce:hover:translate-y-0 cursor-pointer group"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wider text-[#68778B]">
               {t('summarySavedNotices') || 'Saved Notices'}
             </span>
-            <div className="w-8 h-8 rounded-xl bg-[#E8F7F0] text-[#08785D] flex items-center justify-center group-hover:scale-105 transition-transform">
+            <div className="w-9 h-9 rounded-xl icon-3d-emerald text-[#08785D] flex items-center justify-center group-hover:scale-105 transition-transform">
               <BookMarked className="w-4 h-4" />
             </div>
           </div>
@@ -510,13 +513,13 @@ export const DashboardView: React.FC = () => {
             const el = document.getElementById('action-plan-section');
             el?.scrollIntoView({ behavior: 'smooth' });
           }}
-          className="bg-white border border-[#E1E7EE] hover:border-[#245DC1] rounded-2xl p-4 sm:p-5 shadow-xs transition hover:shadow-sm cursor-pointer group"
+          className="glass-card-3d border hover:border-[#245DC1] rounded-2xl p-4 sm:p-5 transition hover:-translate-y-0.5 motion-reduce:hover:translate-y-0 cursor-pointer group"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wider text-[#68778B]">
               {t('summaryPendingActions') || 'Pending Actions'}
             </span>
-            <div className="w-8 h-8 rounded-xl bg-[#EAF2FF] text-[#245DC1] flex items-center justify-center group-hover:scale-105 transition-transform">
+            <div className="w-9 h-9 rounded-xl icon-3d-cyan text-[#245DC1] flex items-center justify-center group-hover:scale-105 transition-transform">
               <CheckSquare className="w-4 h-4" />
             </div>
           </div>
@@ -540,13 +543,13 @@ export const DashboardView: React.FC = () => {
             const el = document.getElementById('upcoming-deadlines-section');
             el?.scrollIntoView({ behavior: 'smooth' });
           }}
-          className="bg-white border border-[#E1E7EE] hover:border-amber-400 rounded-2xl p-4 sm:p-5 shadow-xs transition hover:shadow-sm cursor-pointer group"
+          className="glass-card-3d border hover:border-amber-400 rounded-2xl p-4 sm:p-5 transition hover:-translate-y-0.5 motion-reduce:hover:translate-y-0 cursor-pointer group"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wider text-[#68778B]">
               {t('summaryUpcomingDeadlines') || 'Upcoming Deadlines'}
             </span>
-            <div className="w-8 h-8 rounded-xl bg-[#FFF4D6] text-[#92500A] flex items-center justify-center group-hover:scale-105 transition-transform">
+            <div className="w-9 h-9 rounded-xl icon-3d-amber text-[#92500A] flex items-center justify-center group-hover:scale-105 transition-transform">
               <Calendar className="w-4 h-4" />
             </div>
           </div>
@@ -570,13 +573,13 @@ export const DashboardView: React.FC = () => {
             const el = document.getElementById('notification-center-section');
             el?.scrollIntoView({ behavior: 'smooth' });
           }}
-          className="bg-white border border-[#E1E7EE] hover:border-purple-400 rounded-2xl p-4 sm:p-5 shadow-xs transition hover:shadow-sm cursor-pointer group"
+          className="glass-card-3d border hover:border-purple-400 rounded-2xl p-4 sm:p-5 transition hover:-translate-y-0.5 motion-reduce:hover:translate-y-0 cursor-pointer group"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wider text-[#68778B]">
               {t('summaryNotifications') || 'Notifications'}
             </span>
-            <div className="w-8 h-8 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center group-hover:scale-105 transition-transform">
+            <div className="w-9 h-9 rounded-xl icon-3d-violet text-purple-600 flex items-center justify-center group-hover:scale-105 transition-transform">
               <Bell className="w-4 h-4" />
             </div>
           </div>
@@ -597,7 +600,7 @@ export const DashboardView: React.FC = () => {
 
       {/* Quick Ingest Collapsible Workspace */}
       {isQuickIngestOpen && (
-        <section className="bg-white border border-[#E1E7EE] rounded-2xl p-5 sm:p-6 space-y-4 shadow-xs animate-fadeIn">
+        <section className="glass-panel border rounded-2xl p-5 sm:p-6 space-y-4 shadow-xs animate-fadeIn">
           <div className="flex items-center justify-between pb-3 border-b border-[#E1E7EE]">
             <div>
               <h2 className="text-sm font-bold text-[#12233D] uppercase tracking-wide flex items-center gap-2">
@@ -646,7 +649,7 @@ export const DashboardView: React.FC = () => {
         {/* Left Column (8 of 12 cols): Deadlines, Actions, and Overview */}
         <div className="lg:col-span-8 space-y-6">
           {/* Section A: Upcoming Deadlines & Calendar Radar */}
-          <section id="upcoming-deadlines-section" className="bg-white border border-[#E1E7EE] rounded-2xl p-5 sm:p-6 shadow-xs space-y-4">
+          <section id="upcoming-deadlines-section" className="glass-panel border rounded-2xl p-5 sm:p-6 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-3 border-b border-[#E1E7EE]">
               <div>
                 <div className="flex items-center gap-2">
@@ -662,11 +665,11 @@ export const DashboardView: React.FC = () => {
               </div>
 
               {/* Filter Pills */}
-              <div className="flex items-center gap-1 bg-[#F8FAFC] border border-[#E1E7EE] p-0.5 rounded-lg text-xs font-semibold">
+              <div className="flex items-center gap-1 bg-[#F8FAFC] border border-[#E1E7EE] p-0.5 rounded-lg text-xs font-semibold shrink-0">
                 <button
                   type="button"
                   onClick={() => setDeadlineFilter('all')}
-                  className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
+                  className={`whitespace-nowrap px-2.5 py-1 rounded-md transition cursor-pointer ${
                     deadlineFilter === 'all' ? 'bg-[#08785D] text-white shadow-xs' : 'text-[#526176] hover:text-[#12233D]'
                   }`}
                 >
@@ -675,7 +678,7 @@ export const DashboardView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setDeadlineFilter('due_this_week')}
-                  className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
+                  className={`whitespace-nowrap px-2.5 py-1 rounded-md transition cursor-pointer ${
                     deadlineFilter === 'due_this_week' ? 'bg-[#08785D] text-white shadow-xs' : 'text-[#526176] hover:text-[#12233D]'
                   }`}
                 >
@@ -684,7 +687,7 @@ export const DashboardView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setDeadlineFilter('tentative')}
-                  className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
+                  className={`whitespace-nowrap px-2.5 py-1 rounded-md transition cursor-pointer ${
                     deadlineFilter === 'tentative' ? 'bg-[#08785D] text-white shadow-xs' : 'text-[#526176] hover:text-[#12233D]'
                   }`}
                 >
@@ -1017,7 +1020,7 @@ export const DashboardView: React.FC = () => {
                       className={`p-3 rounded-xl border transition cursor-pointer relative group ${
                         n.is_read
                           ? 'bg-[#F8FAFC] border-[#E1E7EE]'
-                          : 'bg-purple-50/40 border-purple-200'
+                          : 'bg-purple-50/40 dark:bg-purple-950/30 border-purple-200 dark:border-purple-800/50'
                       }`}
                     >
                       <div className="flex items-start gap-2.5">

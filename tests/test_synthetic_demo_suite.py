@@ -44,49 +44,50 @@ def test_demo_01_standard_deadline(api_available):
     notice_path = FIXTURES_DIR / "demo_01_standard_deadline.txt"
     text = notice_path.read_text(encoding="utf-8")
 
-    resp = requests.post(
-        f"{BASE_URL}/api/analyze",
-        json={"notice_text": text, "target_language": "en"},
-        timeout=120.0,
-    )
-    assert resp.status_code == 200, resp.text
-    data = resp.json()
-    structured = data["structured_notice"]
-    core = data["six_core_fields"]
+    with requests.Session() as http_sess:
+        resp = http_sess.post(
+            f"{BASE_URL}/api/analyze",
+            json={"notice_text": text, "target_language": "en"},
+            timeout=120.0,
+        )
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        structured = data["structured_notice"]
+        core = data["six_core_fields"]
 
-    # Authority & Reference
-    auth_val = core["issuing_authority"]["value"]
-    assert "AICTE" in auth_val or "Technical" in auth_val or "Education" in auth_val
-    
-    # Deadline verification in structured notice and core fields
-    dl_fact = structured["deadline"]
-    action_dl = core["required_action_and_deadline"]
-    assert dl_fact["status"] in ["stated", "verified"] or action_dl["status"] in ["stated", "verified"]
-    dl_text = (dl_fact["value"] + " " + action_dl["value"]).lower()
-    assert "30" in dl_text and ("october" in dl_text or "10" in dl_text or "2026" in dl_text)
+        # Authority & Reference
+        auth_val = core["issuing_authority"]["value"]
+        assert "AICTE" in auth_val or "Technical" in auth_val or "Education" in auth_val
 
-    # Actions checklist generated
-    actions = data["checklist_en"]["items"]
-    assert len(actions) >= 3
+        # Deadline verification in structured notice and core fields
+        dl_fact = structured["deadline"]
+        action_dl = core["required_action_and_deadline"]
+        assert dl_fact["status"] in ["stated", "verified"] or action_dl["status"] in ["stated", "verified"]
+        dl_text = (dl_fact["value"] + " " + action_dl["value"]).lower()
+        assert "30" in dl_text and ("october" in dl_text or "10" in dl_text or "2026" in dl_text)
 
-    # Test Eligibility Check endpoint
-    elig_resp = requests.post(
-        f"{BASE_URL}/api/eligibility/check",
-        json={
-            "session_id": data.get("session_id"),
-            "notice_text": text,
-            "applicant_profile": {
-                "academic_degree": "B.Tech",
-                "academic_year": 2,
-                "academic_percentage": 82.5,
-                "annual_family_income": 320000,
+        # Actions checklist generated
+        actions = data["checklist_en"]["items"]
+        assert len(actions) >= 3
+
+        # Test Eligibility Check endpoint (reusing guest cookie from /api/analyze)
+        elig_resp = http_sess.post(
+            f"{BASE_URL}/api/eligibility/check",
+            json={
+                "session_id": data.get("session_id"),
+                "notice_text": text,
+                "applicant_profile": {
+                    "academic_degree": "B.Tech",
+                    "academic_year": 2,
+                    "academic_percentage": 82.5,
+                    "annual_family_income": 320000,
+                },
             },
-        },
-        timeout=120.0,
-    )
-    assert elig_resp.status_code == 200, elig_resp.text
-    elig_data = elig_resp.json()
-    assert elig_data["overall_verdict"] in ["PASS", "ELIGIBLE", "UNKNOWN"]
+            timeout=120.0,
+        )
+        assert elig_resp.status_code == 200, elig_resp.text
+        elig_data = elig_resp.json()
+        assert elig_data["overall_verdict"] in ["PASS", "ELIGIBLE", "UNKNOWN"]
 
 
 def test_demo_02_ambiguous_deadline(api_available):
@@ -124,54 +125,55 @@ def test_demo_03_revision_and_corrigendum(api_available):
     orig_text = orig_path.read_text(encoding="utf-8")
     rev_text = rev_path.read_text(encoding="utf-8")
 
-    # Ingest / analyze source notice to get cached session
-    src_res = requests.post(
-        f"{BASE_URL}/api/analyze",
-        json={"notice_text": orig_text, "target_language": "en"},
-        timeout=120.0,
-    )
-    assert src_res.status_code == 200, src_res.text
-    src_session = src_res.json()["session_id"]
+    with requests.Session() as http_sess:
+        # Ingest / analyze source notice to get cached session
+        src_res = http_sess.post(
+            f"{BASE_URL}/api/analyze",
+            json={"notice_text": orig_text, "target_language": "en"},
+            timeout=120.0,
+        )
+        assert src_res.status_code == 200, src_res.text
+        src_session = src_res.json()["session_id"]
 
-    # Ingest / analyze target revised notice to get cached session
-    tgt_res = requests.post(
-        f"{BASE_URL}/api/analyze",
-        json={"notice_text": rev_text, "target_language": "en"},
-        timeout=120.0,
-    )
-    assert tgt_res.status_code == 200, tgt_res.text
-    tgt_session = tgt_res.json()["session_id"]
+        # Ingest / analyze target revised notice to get cached session
+        tgt_res = http_sess.post(
+            f"{BASE_URL}/api/analyze",
+            json={"notice_text": rev_text, "target_language": "en"},
+            timeout=120.0,
+        )
+        assert tgt_res.status_code == 200, tgt_res.text
+        tgt_session = tgt_res.json()["session_id"]
 
-    # Call /api/compare/revisions using cached sessions (instant)
-    resp = requests.post(
-        f"{BASE_URL}/api/compare/revisions",
-        json={
-            "source_session_id": src_session,
-            "target_session_id": tgt_session,
-        },
-        timeout=60.0,
-    )
-    assert resp.status_code == 200, resp.text
-    ledger = resp.json()
+        # Call /api/compare/revisions using cached sessions (reusing guest cookie)
+        resp = http_sess.post(
+            f"{BASE_URL}/api/compare/revisions",
+            json={
+                "source_session_id": src_session,
+                "target_session_id": tgt_session,
+            },
+            timeout=60.0,
+        )
+        assert resp.status_code == 200, resp.text
+        ledger = resp.json()
 
-    assert "entries" in ledger
-    entries = ledger["entries"]
-    assert len(entries) >= 1
+        assert "entries" in ledger
+        entries = ledger["entries"]
+        assert len(entries) >= 1
 
-    # Verify at least one deadline or fee change is detected
-    change_types = [e.get("category") or e.get("change_category") for e in entries]
-    assert any(c in ["DEADLINE_EXTENSION", "FEE_CHANGE", "ELIGIBILITY_CHANGE", "GENERAL_MODIFICATION", "MODIFIED", "ADDED"] for c in change_types)
+        # Verify at least one deadline or fee change is detected
+        change_types = [e.get("category") or e.get("change_category") for e in entries]
+        assert any(c in ["DEADLINE_EXTENSION", "FEE_CHANGE", "ELIGIBILITY_CHANGE", "GENERAL_MODIFICATION", "MODIFIED", "ADDED"] for c in change_types)
 
-    # Call personal impact evaluation
-    impact_resp = requests.post(
-        f"{BASE_URL}/api/impact/evaluate",
-        json={
-            "revision_ledger": ledger,
-            "user_profile": {"is_msme": True, "category": "Contractor"},
-        },
-        timeout=30.0,
-    )
-    assert impact_resp.status_code == 200, impact_resp.text
+        # Call personal impact evaluation
+        impact_resp = http_sess.post(
+            f"{BASE_URL}/api/impact/evaluate",
+            json={
+                "revision_ledger": ledger,
+                "user_profile": {"is_msme": True, "category": "Contractor"},
+            },
+            timeout=30.0,
+        )
+        assert impact_resp.status_code == 200, impact_resp.text
     impact = impact_resp.json()
     assert "overall_impact_summary" in impact
 
@@ -195,9 +197,9 @@ def test_demo_04_bilingual_notice(api_available):
     auth_val = core["issuing_authority"]["value"]
     assert any(k in auth_val for k in ["Noida", "नोएडा", "Municipal", "नगर निगम"])
 
-    # Verify deadline
+    # Verify deadline (accept both ASCII and Devanagari numerals)
     dl_text = (structured["deadline"]["value"] + " " + core["required_action_and_deadline"]["value"]).lower()
-    assert "20" in dl_text and ("november" in dl_text or "नवंबर" in dl_text or "11" in dl_text or "2026" in dl_text)
+    assert ("20" in dl_text or "२०" in dl_text) and ("november" in dl_text or "नवंबर" in dl_text or "11" in dl_text or "2026" in dl_text or "२०२६" in dl_text)
 
     # Verify Hindi summary generated
     assert data.get("summary_hi") is not None

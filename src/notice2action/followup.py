@@ -13,7 +13,7 @@ from notice2action.schemas import FollowUpAnswer, StructuredNotice
 from notice2action.llm.base import BaseLLMClient
 from notice2action.llm.factory import get_llm_client
 from notice2action.services.evidence_service import evidence_service
-from notice2action.security import wrap_untrusted_notice
+from notice2action.security import wrap_untrusted_notice, detect_prompt_injection
 from notice2action.translation import SUPPORTED_LANGUAGES
 
 NOT_FOUND_MESSAGE = "This information was not found in the provided notice."
@@ -98,6 +98,14 @@ class FollowUpAssistant:
                 is_supported=False,
             )
 
+        if detect_prompt_injection(question):
+            return FollowUpAnswer(
+                question=question,
+                answer=LOCALIZED_NOT_FOUND.get(target_lang, NOT_FOUND_MESSAGE),
+                is_supported=False,
+                unsupported_message="Prompt injection attempt blocked.",
+            )
+
         # 1. First, search evidence index for relevant citations
         citations = evidence_service.search_evidence(question, raw_notice_text, max_results=3)
 
@@ -152,7 +160,7 @@ class FollowUpAssistant:
 
             if not is_supported:
                 localized_absent = LOCALIZED_NOT_FOUND.get(target_lang, NOT_FOUND_MESSAGE)
-                if not answer_text:
+                if not answer_text or detect_prompt_injection(answer_text):
                     answer_text = localized_absent
                 elif localized_absent.lower() not in answer_text.lower() and "not stated" not in answer_text.lower() and "not found" not in answer_text.lower():
                     answer_text = f"{localized_absent} {answer_text}"

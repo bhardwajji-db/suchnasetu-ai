@@ -50,6 +50,26 @@ class TrustEngine:
 
         return None, None
 
+    @staticmethod
+    def _infer_page_number(
+        source_text: str,
+        start_line: Optional[int],
+        default_page: Optional[int] = 1,
+    ) -> Optional[int]:
+        """Infers 1-based page number from preceding '--- Page N ---' markers when present."""
+        if not source_text or not start_line or start_line < 1:
+            return default_page
+        lines = source_text.splitlines()
+        limit = min(start_line, len(lines))
+        for line in reversed(lines[:limit]):
+            m = re.match(r"^\s*---\s*Page\s+(\d+)\s*---\s*$", line, re.IGNORECASE)
+            if m:
+                try:
+                    return int(m.group(1))
+                except ValueError:
+                    pass
+        return default_page
+
     @classmethod
     def verify_excerpt(
         cls,
@@ -104,13 +124,14 @@ class TrustEngine:
         # 2. Exact match check
         if norm_excerpt.lower() in norm_source.lower():
             start_line, end_line = cls.find_excerpt_lines(source_text, excerpt)
+            resolved_page = cls._infer_page_number(source_text, start_line, page_number)
             line_str = f"lines {start_line}-{end_line}" if start_line != end_line else f"line {start_line}"
             evidence = TrustEvidence(
                 evidence_id=evidence_id,
                 claim_text=claim_text,
                 source_doc_id=source_doc_id,
                 source_doc_title=source_doc_title,
-                page_number=page_number,
+                page_number=resolved_page,
                 line_start=start_line,
                 line_end=end_line,
                 verbatim_excerpt=excerpt,
@@ -136,12 +157,13 @@ class TrustEngine:
 
         if best_ratio >= 0.78:
             start_line, end_line = cls.find_excerpt_lines(source_text, best_match)
+            resolved_page = cls._infer_page_number(source_text, start_line, page_number)
             evidence = TrustEvidence(
                 evidence_id=evidence_id,
                 claim_text=claim_text,
                 source_doc_id=source_doc_id,
                 source_doc_title=source_doc_title,
-                page_number=page_number,
+                page_number=resolved_page,
                 line_start=start_line,
                 line_end=end_line,
                 verbatim_excerpt=best_match,

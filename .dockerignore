@@ -27,7 +27,20 @@ build
 htmlcov
 reports/*.json
 
-# Scratch, sessions & personal experiment files
+# Scratch, sessions, secrets, local DBs & large test assets
+.env
+.env.*
+!.env.example
+data/*.db
+data/*.db-*
+data/backups
+data/ocr_test_archive
+data/uploads/*
+!data/uploads/.gitkeep
+logs
+assets/screenshots
+tests/real_world_ocr_dataset
+tests/adversarial_ocr/generated_images
 .sessions
 tmp
 temp

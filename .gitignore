@@ -123,3 +123,6 @@ logs/
 .launcher_pids.json
 .tunnel_pids.json
 .deploy_pids.json
+
+# Python environment & cache ignores (added by environment setup)
+.ipynb_checkpoints/

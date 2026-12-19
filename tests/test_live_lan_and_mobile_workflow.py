@@ -54,24 +54,32 @@ def run_live_supervisor():
         yield
         return
 
-    # Launch supervisor if not running
+    # Launch supervisor if not running (DEVNULL avoids Windows pipe-buffer deadlock)
     proc = subprocess.Popen(
         [sys.executable, str(PROJECT_ROOT / "scripts" / "process_supervisor.py")],
         cwd=str(PROJECT_ROOT),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
     )
 
-    deadline = time.time() + 30
-    ready = False
-    while time.time() < deadline:
-        if is_port_open(8000, LAN_IP) and is_port_open(5173, LAN_IP):
-            ready = True
-            break
-        time.sleep(0.5)
+    try:
+        deadline = time.time() + 30
+        ready = False
+        while time.time() < deadline:
+            if is_port_open(8000, LAN_IP) and is_port_open(5173, LAN_IP):
+                ready = True
+                break
+            time.sleep(0.5)
 
-    assert ready, f"Services failed to bind to {LAN_IP}:8000 and {LAN_IP}:5173 within 30 seconds"
-    yield
+        assert ready, f"Services failed to bind to {LAN_IP}:8000 and {LAN_IP}:5173 within 30 seconds"
+        yield
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
 
 
 def test_ollama_not_exposed_to_lan():

@@ -6,7 +6,7 @@
 # ------------------------------------------------------------------------------
 # Stage 1: Build the React 19 + TypeScript + Vite Frontend
 # ------------------------------------------------------------------------------
-FROM node:20-alpine AS frontend-builder
+FROM node:22-alpine AS frontend-builder
 WORKDIR /app/frontend
 
 # Install dependencies first for optimal Docker layer caching
@@ -37,10 +37,24 @@ ENV PYTHONUNBUFFERED=1 \
     OLLAMA_BASE_URL="http://ollama:11434" \
     OLLAMA_MODEL="gemma4:latest"
 
-# Install system dependencies (Tesseract OCR with Hindi and OSD models, Poppler, and curl)
+# Install system dependencies (Tesseract OCR with multilingual Indian language models, Poppler, and curl)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     tesseract-ocr \
     tesseract-ocr-hin \
+    tesseract-ocr-asm \
+    tesseract-ocr-ben \
+    tesseract-ocr-guj \
+    tesseract-ocr-kan \
+    tesseract-ocr-mal \
+    tesseract-ocr-mar \
+    tesseract-ocr-nep \
+    tesseract-ocr-ori \
+    tesseract-ocr-pan \
+    tesseract-ocr-san \
+    tesseract-ocr-snd \
+    tesseract-ocr-tam \
+    tesseract-ocr-tel \
+    tesseract-ocr-urd \
     tesseract-ocr-osd \
     poppler-utils \
     curl \
@@ -54,10 +68,9 @@ COPY requirements.txt pyproject.toml ./
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
-# Copy backend source code and essential assets
+# Copy backend source code and essential runtime assets (exclude local dev DBs & screenshots)
 COPY src/ /app/src/
-COPY assets/ /app/assets/
-COPY data/ /app/data/
+COPY assets/tessdata/ /app/assets/tessdata/
 COPY tests/fixtures/demo_library/ /app/tests/fixtures/demo_library/
 
 # Copy compiled frontend production assets from Stage 1
@@ -65,7 +78,7 @@ COPY --from=frontend-builder /app/frontend/dist /app/frontend/dist
 
 # Create dedicated non-root application user for defense-in-depth security
 RUN useradd -m -u 1000 suchnasetu && \
-    mkdir -p /app/data/uploads && \
+    mkdir -p /app/data/uploads /app/data/sessions && \
     chown -R suchnasetu:suchnasetu /app
 
 USER suchnasetu

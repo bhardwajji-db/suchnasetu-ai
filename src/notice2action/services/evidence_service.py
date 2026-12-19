@@ -35,6 +35,7 @@ class NoticeEvidenceStore(BaseModel):
     total_chars: int
     segments: List[EvidenceSegment] = Field(default_factory=list)
     fact_citations: Dict[str, str] = Field(default_factory=dict)
+    owner_id: Optional[str] = None
 
 
 class EvidenceService:
@@ -44,7 +45,7 @@ class EvidenceService:
         # In-memory index of loaded documents by fingerprint
         self._stores: Dict[str, NoticeEvidenceStore] = {}
 
-    def index_notice(self, notice_text: str) -> NoticeEvidenceStore:
+    def index_notice(self, notice_text: str, owner_id: Optional[str] = None) -> NoticeEvidenceStore:
         """
         Segments raw notice text into line-numbered evidence units
         and indexes them by document fingerprint.
@@ -53,7 +54,10 @@ class EvidenceService:
         fp = hashlib.sha256(clean_text.encode("utf-8")).hexdigest()
 
         if fp in self._stores:
-            return self._stores[fp]
+            existing = self._stores[fp]
+            if owner_id and not existing.owner_id:
+                existing.owner_id = owner_id
+            return existing
 
         lines = notice_text.splitlines()
         segments: List[EvidenceSegment] = []
@@ -79,6 +83,7 @@ class EvidenceService:
             total_lines=len(lines),
             total_chars=len(notice_text),
             segments=segments,
+            owner_id=owner_id,
         )
         self._stores[fp] = store
         return store

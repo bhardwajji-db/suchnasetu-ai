@@ -278,11 +278,15 @@ def test_full_auth_and_real_db_persistence_lifecycle():
 
 def test_checklist_item_persistence_and_dual_field_support():
     """Verify that toggle checklist item persists to SQLite with both completed and is_completed fields."""
+    from notice2action.api.auth_routes import get_current_user_or_guest
+
     db = get_db()
     analysis_id = f"test_an_{uuid.uuid4().hex[:8]}"
     item_id = f"{analysis_id}_step_1"
+    owner = {"id": f"chk_owner_{uuid.uuid4().hex[:8]}", "email": "chk@example.com", "is_guest": False}
+    doc = db.save_document(raw_text="Checklist persistence test notice", filename="chk.txt", owner_id=owner["id"])
 
-    # Seed analysis and checklist item
+    # Seed analysis and checklist item linked to owned document
     db.save_analysis(
         session_id="test_session",
         fingerprint="test_fp_123",
@@ -300,29 +304,34 @@ def test_checklist_item_persistence_and_dual_field_support():
                 }
             ]
         },
+        document_id=doc.id,
         analysis_id=analysis_id
     )
 
-    # 1. Toggle with is_completed=True (as sent by frontend apiClient)
-    toggle_resp1 = client.post(f"/api/checklist/{item_id}/toggle", json={"is_completed": True})
-    assert toggle_resp1.status_code == 200
-    res1 = toggle_resp1.json()
-    assert res1["completed"] is True
-    assert res1["is_completed"] is True
+    app.dependency_overrides[get_current_user_or_guest] = lambda: owner
+    try:
+        # 1. Toggle with is_completed=True (as sent by frontend apiClient)
+        toggle_resp1 = client.post(f"/api/checklist/{item_id}/toggle", json={"is_completed": True})
+        assert toggle_resp1.status_code == 200
+        res1 = toggle_resp1.json()
+        assert res1["completed"] is True
+        assert res1["is_completed"] is True
 
-    # Verify DB
-    conn = db.get_connection()
-    with conn:
-        row = conn.execute("SELECT completed FROM checklist_items WHERE id = ?", (item_id,)).fetchone()
-        assert row["completed"] == 1
+        # Verify DB
+        conn = db.get_connection()
+        with conn:
+            row = conn.execute("SELECT completed FROM checklist_items WHERE id = ?", (item_id,)).fetchone()
+            assert row["completed"] == 1
 
-    # 2. Toggle back with completed=False (as sent by alternative callers)
-    toggle_resp2 = client.post(f"/api/checklist/{item_id}/toggle", json={"completed": False})
-    assert toggle_resp2.status_code == 200
-    res2 = toggle_resp2.json()
-    assert res2["completed"] is False
-    assert res2["is_completed"] is False
+        # 2. Toggle back with completed=False (as sent by alternative callers)
+        toggle_resp2 = client.post(f"/api/checklist/{item_id}/toggle", json={"completed": False})
+        assert toggle_resp2.status_code == 200
+        res2 = toggle_resp2.json()
+        assert res2["completed"] is False
+        assert res2["is_completed"] is False
 
-    with conn:
-        row = conn.execute("SELECT completed FROM checklist_items WHERE id = ?", (item_id,)).fetchone()
-        assert row["completed"] == 0
+        with conn:
+            row = conn.execute("SELECT completed FROM checklist_items WHERE id = ?", (item_id,)).fetchone()
+            assert row["completed"] == 0
+    finally:
+        app.dependency_overrides.pop(get_current_user_or_guest, None)

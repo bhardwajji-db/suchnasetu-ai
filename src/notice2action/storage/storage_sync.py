@@ -18,6 +18,8 @@ import datetime
 import logging
 import sqlite3
 import tempfile
+import threading
+import time
 from pathlib import Path
 from typing import Optional, Dict, Any, Tuple
 from urllib.parse import urlparse
@@ -70,20 +72,33 @@ class R2StorageSync:
         else:
             self.endpoint_url = ""
 
+        self._backup_lock = threading.Lock()
+        self._last_backup_ts: float = 0.0
+        self.backup_min_interval_seconds: float = max(
+            0.0, float(os.getenv("R2_BACKUP_MIN_INTERVAL_SECONDS", "60"))
+        )
+
     @property
     def is_configured(self) -> bool:
         """True if sufficient credentials and bucket details exist to communicate with R2/S3."""
         return bool(self.bucket_name and self.access_key_id and self.secret_access_key and self.endpoint_url)
 
     def _build_signed_headers(
-        self, method: str, host: str, canonical_uri: str, payload_bytes: bytes = b"", content_type: str = "application/octet-stream"
+        self,
+        method: str,
+        host: str,
+        canonical_uri: str,
+        payload_bytes: bytes = b"",
+        content_type: str = "application/octet-stream",
+        payload_hash: Optional[str] = None,
     ) -> Dict[str, str]:
         """Generates AWS SigV4 signed headers for an S3/R2 request."""
         now = datetime.datetime.now(datetime.timezone.utc)
         amz_date = now.strftime("%Y%m%dT%H%M%SZ")
         date_stamp = now.strftime("%Y%m%d")
 
-        payload_hash = hashlib.sha256(payload_bytes).hexdigest()
+        if payload_hash is None:
+            payload_hash = hashlib.sha256(payload_bytes).hexdigest()
 
         canonical_headers = (
             f"host:{host}\n"
@@ -138,14 +153,22 @@ class R2StorageSync:
             return False
 
         try:
-            payload = local_path.read_bytes()
+            sha256_hash = hashlib.sha256()
+            with open(local_path, "rb") as hash_fh:
+                for chunk in iter(lambda: hash_fh.read(65536), b""):
+                    sha256_hash.update(chunk)
+            payload_hash = sha256_hash.hexdigest()
+
             parsed = urlparse(self.endpoint_url)
             host = parsed.netloc
             canonical_uri = f"/{self.bucket_name}/{remote_key.lstrip('/')}"
             url = f"{self.endpoint_url}{canonical_uri}"
 
-            headers = self._build_signed_headers("PUT", host, canonical_uri, payload, content_type)
-            res = requests.put(url, data=payload, headers=headers, timeout=30)
+            headers = self._build_signed_headers(
+                "PUT", host, canonical_uri, content_type=content_type, payload_hash=payload_hash
+            )
+            with open(local_path, "rb") as body_fh:
+                res = requests.put(url, data=body_fh, headers=headers, timeout=30)
             if res.status_code in (200, 201, 204):
                 logger.info(f"Successfully synced {local_path.name} -> r2://{self.bucket_name}/{remote_key}")
                 return True
@@ -156,12 +179,36 @@ class R2StorageSync:
             logger.warning(f"R2 upload exception for {remote_key}: {exc}")
             return False
 
-    def download_file(self, remote_key: str, destination_path: Path) -> bool:
-        """Downloads a remote object to a local file path."""
+    def _verify_sqlite_integrity(self, db_file: Path) -> bool:
+        """Verifies a downloaded SQLite file passes PRAGMA integrity_check before replacing the live DB."""
+        conn: Optional[sqlite3.Connection] = None
+        try:
+            conn = sqlite3.connect(str(db_file))
+            row = conn.execute("PRAGMA integrity_check;").fetchone()
+            return bool(row and str(row[0]).lower() == "ok")
+        except Exception as exc:
+            logger.warning(f"SQLite integrity check failed for {db_file}: {exc}")
+            return False
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+
+    def download_file(
+        self,
+        remote_key: str,
+        destination_path: Path,
+        verify_sqlite: bool = False,
+        expected_sha256: Optional[str] = None,
+    ) -> bool:
+        """Downloads a remote object atomically via temp file + optional integrity/SHA-256 check + os.replace."""
         if not self.is_configured:
             return False
 
         destination_path = Path(destination_path)
+        temp_path: Optional[Path] = None
         try:
             parsed = urlparse(self.endpoint_url)
             host = parsed.netloc
@@ -172,9 +219,30 @@ class R2StorageSync:
             res = requests.get(url, headers=headers, timeout=60, stream=True)
             if res.status_code == 200:
                 destination_path.parent.mkdir(parents=True, exist_ok=True)
-                with open(destination_path, "wb") as f:
+                sha256_hash = hashlib.sha256() if expected_sha256 else None
+                with tempfile.NamedTemporaryFile(
+                    dir=str(destination_path.parent),
+                    prefix=f".{destination_path.name}.",
+                    suffix=".tmp",
+                    delete=False,
+                ) as tmp_fh:
+                    temp_path = Path(tmp_fh.name)
                     for chunk in res.iter_content(chunk_size=65536):
-                        f.write(chunk)
+                        if chunk:
+                            tmp_fh.write(chunk)
+                            if sha256_hash is not None:
+                                sha256_hash.update(chunk)
+
+                if sha256_hash is not None and sha256_hash.hexdigest().lower() != expected_sha256.strip().lower():
+                    logger.error(f"SHA-256 mismatch restoring r2://{self.bucket_name}/{remote_key}; rejecting temp file.")
+                    return False
+
+                if verify_sqlite and not self._verify_sqlite_integrity(temp_path):
+                    logger.error(f"Refusing to restore corrupt SQLite snapshot from r2://{self.bucket_name}/{remote_key}")
+                    return False
+
+                os.replace(str(temp_path), str(destination_path))
+                temp_path = None
                 logger.info(f"Successfully restored r2://{self.bucket_name}/{remote_key} -> {destination_path}")
                 return True
             elif res.status_code == 404:
@@ -186,9 +254,15 @@ class R2StorageSync:
         except Exception as exc:
             logger.warning(f"R2 download exception for {remote_key}: {exc}")
             return False
+        finally:
+            if temp_path is not None and temp_path.is_file():
+                try:
+                    temp_path.unlink()
+                except Exception:
+                    pass
 
     def backup_database(self, db_path: Path, remote_key: str = "suchnasetu.db") -> bool:
-        """Creates an atomic, consistent SQLite snapshot and uploads it to R2/S3."""
+        """Creates a serialized, atomic SQLite snapshot and uploads it to R2/S3."""
         if not self.is_configured:
             return False
 
@@ -196,32 +270,56 @@ class R2StorageSync:
         if not db_path.is_file():
             return False
 
-        temp_snapshot: Optional[Path] = None
-        try:
-            # Create a consistent online backup using SQLite backup API
-            with tempfile.NamedTemporaryFile(suffix=".db.snapshot", delete=False) as tmp:
-                temp_snapshot = Path(tmp.name)
+        with self._backup_lock:
+            temp_snapshot: Optional[Path] = None
+            src_conn: Optional[sqlite3.Connection] = None
+            dst_conn: Optional[sqlite3.Connection] = None
+            try:
+                # Create a consistent online backup using SQLite backup API
+                with tempfile.NamedTemporaryFile(suffix=".db.snapshot", delete=False) as tmp:
+                    temp_snapshot = Path(tmp.name)
 
-            src_conn = sqlite3.connect(str(db_path))
-            dst_conn = sqlite3.connect(str(temp_snapshot))
-            with dst_conn:
-                src_conn.backup(dst_conn)
-            src_conn.close()
-            dst_conn.close()
+                src_conn = sqlite3.connect(str(db_path))
+                dst_conn = sqlite3.connect(str(temp_snapshot))
+                with dst_conn:
+                    src_conn.backup(dst_conn)
+                src_conn.close()
+                src_conn = None
+                dst_conn.close()
+                dst_conn = None
 
-            return self.upload_file(temp_snapshot, remote_key, content_type="application/x-sqlite3")
-        except Exception as exc:
-            logger.warning(f"Database snapshot backup failed: {exc}")
+                ok = self.upload_file(temp_snapshot, remote_key, content_type="application/x-sqlite3")
+                if ok:
+                    self._last_backup_ts = time.time()
+                return ok
+            except Exception as exc:
+                logger.warning(f"Database snapshot backup failed: {exc}")
+                return False
+            finally:
+                for conn in (src_conn, dst_conn):
+                    if conn is not None:
+                        try:
+                            conn.close()
+                        except Exception:
+                            pass
+                if temp_snapshot and temp_snapshot.is_file():
+                    try:
+                        temp_snapshot.unlink()
+                    except Exception:
+                        pass
+
+    def backup_database_throttled(
+        self, db_path: Path, remote_key: str = "suchnasetu.db", force: bool = False
+    ) -> bool:
+        """Throttled staging backup helper: skips if another backup ran within backup_min_interval_seconds."""
+        if not self.is_configured:
             return False
-        finally:
-            if temp_snapshot and temp_snapshot.is_file():
-                try:
-                    temp_snapshot.unlink()
-                except Exception:
-                    pass
+        if not force and (time.time() - self._last_backup_ts) < self.backup_min_interval_seconds:
+            return False
+        return self.backup_database(db_path, remote_key=remote_key)
 
     def restore_database_if_missing(self, db_path: Path, remote_key: str = "suchnasetu.db") -> bool:
-        """Restores the database from R2/S3 if local database file does not exist or has 0 bytes."""
+        """Restores the database from R2/S3 (with integrity verification) if local DB is missing or empty."""
         if not self.is_configured:
             return False
 
@@ -231,7 +329,7 @@ class R2StorageSync:
             return False
 
         logger.info(f"Local database empty/missing; attempting to restore from r2://{self.bucket_name}/{remote_key}...")
-        return self.download_file(remote_key, db_path)
+        return self.download_file(remote_key, db_path, verify_sqlite=True)
 
 
 # Singleton instance

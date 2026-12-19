@@ -379,7 +379,12 @@ export const DemoLibraryView: React.FC = () => {
 
       {/* Preview Modal */}
       {previewItem && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={previewItem.title}
+        >
           <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[80vh] flex flex-col shadow-2xl border border-[#E1E7EE]">
             <div className="flex items-center justify-between p-4 border-b border-[#E1E7EE]">
               <div>
@@ -391,6 +396,8 @@ export const DemoLibraryView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setPreviewItem(null)}
+                aria-label="Close preview"
+                title="Close preview"
                 className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-4 h-4" />

@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNotice, type HistoryRecord } from '../context/NoticeContext';
 import { useTranslation } from '../i18n';
-import { apiClient } from '../services/apiClient';
+import { apiClient, apiFetch, BASE_URL } from '../services/apiClient';
 import {
   Bookmark,
   Search,
@@ -72,6 +72,58 @@ export const NoticeHistoryView: React.FC = () => {
   const [weeklyPlan, setWeeklyPlan] = useState<WeeklyPlanData | null>(null);
   const [isLoadingWeeklyPlan, setIsLoadingWeeklyPlan] = useState<boolean>(false);
   const [weeklyQueryText] = useState<string>('What do I need to complete this week?');
+  const [archivedRecords, setArchivedRecords] = useState<any[]>([]);
+  const [selectedArchiveDetail, setSelectedArchiveDetail] = useState<any | null>(null);
+  const [isLoadingArchive, setIsLoadingArchive] = useState<boolean>(false);
+
+  const loadArchivedRecords = async () => {
+    setIsLoadingArchive(true);
+    try {
+      const resp = await apiFetch(`${BASE_URL}/api/test-archive?limit=25`);
+      if (resp.ok) {
+        const data = await resp.json();
+        setArchivedRecords(Array.isArray(data?.records) ? data.records : []);
+      }
+    } catch {
+      // Ignore in offline/unit-test environments
+    } finally {
+      setIsLoadingArchive(false);
+    }
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const resp = await apiFetch(`${BASE_URL}/api/test-archive?limit=25`);
+        if (resp.ok && !cancelled) {
+          const data = await resp.json();
+          setArchivedRecords(Array.isArray(data?.records) ? data.records : []);
+        }
+      } catch {
+        // Ignore in offline/unit-test environments
+      } finally {
+        if (!cancelled) {
+          setIsLoadingArchive(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleOpenArchiveDetail = async (recordId: string) => {
+    try {
+      const resp = await apiFetch(`${BASE_URL}/api/test-archive/${recordId}`);
+      if (resp.ok) {
+        const data = await resp.json();
+        setSelectedArchiveDetail(data);
+      }
+    } catch (e) {
+      console.error('Failed to load archived record detail', e);
+    }
+  };
 
   const handleDownloadNoticeText = (item: HistoryRecord) => {
     const blob = new Blob([item.rawText], { type: 'text/plain;charset=utf-8' });
@@ -377,12 +429,12 @@ export const NoticeHistoryView: React.FC = () => {
                       )}
                     </div>
                     <div className="text-[11px] text-[#68778B] pt-1">
-                      Recorded: {item.timestamp} · Ref: {item.referenceNumber}
+                      Recorded: {/^\d+(\.\d+)?$/.test(String(item.timestamp || '')) ? new Date(Number(item.timestamp) * 1000).toLocaleString() : item.timestamp} · Ref: {item.referenceNumber}
                     </div>
                   </div>
                 </div>
 
-                <div className="pt-3 border-t border-[#E1E7EE] flex items-center justify-between gap-2">
+                <div className="pt-3 border-t border-[#E1E7EE] flex flex-wrap items-center justify-between gap-2">
                   <button
                     type="button"
                     onClick={() => handleDownloadNoticeText(item)}
@@ -460,6 +512,99 @@ export const NoticeHistoryView: React.FC = () => {
           </button>
         </div>
       )}
+
+      {/* Persistent Archived Uploads & Original Files (SQLite) */}
+      <div className="bg-white border border-[#E1E7EE] rounded-2xl p-5 space-y-4 shadow-xs">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-bold text-[#12233D]">
+              Persistent Archived Uploads ({archivedRecords.length})
+            </h2>
+            <p className="text-xs text-[#526176]">
+              Original PDFs/images, OCR text, and linked AI analyses stored permanently in local SQLite & disk archive.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={loadArchivedRecords}
+            disabled={isLoadingArchive}
+            className="px-3 py-1.5 rounded-lg text-xs font-semibold text-[#08785D] bg-[#E8F7F0] border border-[#B7E7D2] hover:bg-[#D4EFE3] transition cursor-pointer disabled:opacity-50"
+          >
+            {isLoadingArchive ? 'Refreshing...' : 'Refresh Archive'}
+          </button>
+        </div>
+
+        {selectedArchiveDetail && (
+          <div className="bg-[#F8FAFC] border border-[#B7E7D2] rounded-xl p-4 space-y-2 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-bold text-[#12233D]">
+                {selectedArchiveDetail.original_filename} ({selectedArchiveDetail.detected_language} • {selectedArchiveDetail.status})
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedArchiveDetail(null)}
+                className="text-[#526176] hover:text-[#12233D] font-semibold cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+            {selectedArchiveDetail.ocr_text && (
+              <div>
+                <div className="font-semibold text-[#08785D] mb-1">Saved OCR / Extracted Text:</div>
+                <pre className="whitespace-pre-wrap max-h-40 overflow-y-auto bg-white border border-[#E1E7EE] rounded-lg p-2.5 text-[11px] text-[#12233D]">
+                  {selectedArchiveDetail.ocr_text.slice(0, 1500)}
+                </pre>
+              </div>
+            )}
+            {selectedArchiveDetail.analysis?.structured_notice && (
+              <div>
+                <div className="font-semibold text-[#08785D] mb-1">
+                  Linked AI Analysis ({selectedArchiveDetail.analysis.model_used}):
+                </div>
+                <div className="bg-white border border-[#E1E7EE] rounded-lg p-2.5 text-[11px] text-[#12233D] space-y-1">
+                  <div><strong>Authority:</strong> {selectedArchiveDetail.analysis.structured_notice.issuing_authority?.value || 'Not stated'}</div>
+                  <div><strong>Subject:</strong> {selectedArchiveDetail.analysis.structured_notice.main_subject?.value || 'Not stated'}</div>
+                  <div><strong>Deadline:</strong> {selectedArchiveDetail.analysis.structured_notice.deadline?.value || 'Not stated'}</div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {archivedRecords.length > 0 ? (
+          <div className="divide-y divide-[#E1E7EE] max-h-72 overflow-y-auto">
+            {archivedRecords.map((rec) => (
+              <div key={rec.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="min-w-0 flex-1">
+                  <div className="font-semibold text-[#12233D] truncate">{rec.original_filename}</div>
+                  <div className="text-[11px] text-[#526176]">
+                    Lang: <span className="font-semibold">{rec.detected_language}</span> • Batch: {rec.testing_batch} • Status: <span className="font-semibold text-[#08785D]">{rec.status}</span> • {new Date((rec.created_at || 0) * 1000).toLocaleString()}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <a
+                    href={`${BASE_URL}/api/test-archive/${rec.id}/file`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[#12233D] bg-[#F8FAFC] border border-[#CBD5E1] hover:border-[#08785D] transition"
+                  >
+                    Open Original File
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenArchiveDetail(rec.id)}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-white bg-[#08785D] hover:bg-[#06664E] transition cursor-pointer"
+                  >
+                    View OCR &amp; Analysis
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="text-xs text-[#68778B]">No archived uploads loaded yet.</div>
+        )}
+      </div>
     </div>
   );
 };

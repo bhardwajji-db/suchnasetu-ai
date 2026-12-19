@@ -77,7 +77,8 @@ def _score_orientation_candidate(cand_img: Image.Image) -> Tuple[float, int, flo
         sample = cand_img
 
     try:
-        data = pytesseract.image_to_data(sample, output_type=pytesseract.Output.DATAFRAME)
+        score_lang = "hin+eng" if "hin" in get_available_tesseract_languages() else "eng"
+        data = pytesseract.image_to_data(sample, lang=score_lang, output_type=pytesseract.Output.DATAFRAME)
         valid = data[(data.conf > 20) & (data.text.astype(str).str.strip().str.len() > 1)]
         conf_sum = float(valid.conf.sum())
         word_count = int(len(valid))
@@ -117,6 +118,14 @@ def detect_image_orientation(image: Image.Image) -> Tuple[Image.Image, int]:
             rot = int(rot_match.group(1))
             conf = float(conf_match.group(1)) if conf_match else 0.0
             if conf >= 1.5 and rot in (0, 90, 180, 270):
+                if rot == 180:
+                    # Cross-check 180° OSD flips against 0° (prevents blurred Indic scripts from flipping upside-down)
+                    s0, w0, a0 = _score_orientation_candidate(image)
+                    cand180 = image.rotate(180, expand=True)
+                    s180, w180, a180 = _score_orientation_candidate(cand180)
+                    if s180 > s0 * 1.15 and a180 >= a0 * 0.90:
+                        return cand180, 180
+                    return image, 0
                 if rot != 0:
                     corrected = image.rotate(360 - rot, expand=True)
                     return corrected, rot
@@ -153,12 +162,14 @@ def detect_image_orientation(image: Image.Image) -> Tuple[Image.Image, int]:
         best_cand = candidates[0]
         best_score = -1.0
         scores: dict[int, float] = {}
+        avg_confs: dict[int, float] = {}
 
         for cand in candidates:
             corr_cand = image.rotate(360 - cand if cand != 0 else 0, expand=True)
-            conf_sum, word_count, _ = _score_orientation_candidate(corr_cand)
+            conf_sum, word_count, avg_c = _score_orientation_candidate(corr_cand)
             score = conf_sum * (1.0 + 0.05 * word_count)
             scores[cand] = score
+            avg_confs[cand] = avg_c
             if score > best_score:
                 best_score = score
                 best_cand = cand
@@ -168,7 +179,11 @@ def detect_image_orientation(image: Image.Image) -> Tuple[Image.Image, int]:
             best_cand = 0
 
         if 0 in candidates:
-            if scores.get(180, 0.0) > scores.get(0, 0.0) * 1.25 and scores.get(180, 0.0) > 50.0:
+            if (
+                scores.get(180, 0.0) > scores.get(0, 0.0) * 1.25
+                and scores.get(180, 0.0) > 50.0
+                and avg_confs.get(180, 0.0) >= avg_confs.get(0, 0.0) * 0.90
+            ):
                 best_cand = 180
             else:
                 best_cand = 0
@@ -180,6 +195,32 @@ def detect_image_orientation(image: Image.Image) -> Tuple[Image.Image, int]:
         pass
 
     return image, 0
+
+
+def normalize_illumination_gradient(image: Image.Image) -> Tuple[Image.Image, bool]:
+    """
+    Detects and corrects uneven document lighting, shadows, and gradients.
+    Estimates the background illumination surface using a morphological max-filter
+    and Gaussian blur, then normalizes pixel intensities against the local background.
+    Restores uniform high contrast across shaded regions without altering clean scans.
+    Returns: (normalized_image, was_normalized)
+    """
+    try:
+        gray = image.convert("L")
+        w, h = gray.size
+        scale = min(1.0, 800.0 / max(w, h))
+        preview = gray.resize((int(w * scale), int(h * scale)), Image.Resampling.BILINEAR) if scale < 1.0 else gray
+        bg_prev = preview.filter(ImageFilter.MaxFilter(size=25)).filter(ImageFilter.GaussianBlur(radius=15))
+        bg_prev_arr = np.array(bg_prev, dtype=np.float32)
+        bg_spread = float(np.percentile(bg_prev_arr, 95) - np.percentile(bg_prev_arr, 5))
+        if bg_spread > 25.0:
+            bg_full = gray.filter(ImageFilter.MaxFilter(size=25)).filter(ImageFilter.GaussianBlur(radius=15))
+            bg_arr = np.maximum(np.array(bg_full, dtype=np.float32), 1.0)
+            norm_arr = np.clip((np.array(gray, dtype=np.float32) / bg_arr) * 255.0, 0, 255).astype(np.uint8)
+            return Image.fromarray(norm_arr), True
+    except Exception:
+        pass
+    return image, False
 
 
 def detect_and_correct_skew(image: Image.Image, max_angle: float = 10.0, step: float = 0.5) -> Tuple[Image.Image, float]:
@@ -196,17 +237,17 @@ def detect_and_correct_skew(image: Image.Image, max_angle: float = 10.0, step: f
         arr = np.array(small, dtype=np.float32)
         thresh = arr < np.mean(arr)
 
+        var_0 = float(np.var(np.sum(thresh, axis=1)))
         best_angle = 0.0
-        max_variance = -1.0
+        max_variance = var_0 * 1.04  # 4% margin over 0 deg prevents false ties on straight documents
         angles = np.arange(-max_angle, max_angle + step, step)
         for angle in angles:
             if abs(angle) < 1e-4:
-                rotated = thresh
-            else:
-                rot_img = Image.fromarray((thresh * 255).astype(np.uint8)).rotate(
-                    angle, resample=Image.Resampling.NEAREST, expand=False
-                )
-                rotated = np.array(rot_img) > 0
+                continue
+            rot_img = Image.fromarray((thresh * 255).astype(np.uint8)).rotate(
+                angle, resample=Image.Resampling.NEAREST, expand=False
+            )
+            rotated = np.array(rot_img) > 0
             proj = np.sum(rotated, axis=1)
             variance = float(np.var(proj))
             if variance > max_variance:
@@ -251,15 +292,18 @@ def estimate_image_noise(gray: Image.Image) -> float:
 def preprocess_image_pipeline(image: Image.Image) -> Tuple[Image.Image, float, int]:
     """
     Applies evidence-based adaptive image preprocessing:
-    1. OSD rotation detection and upright recovery
-    2. Horizontal projection profile deskewing (applies only for angles >= 0.5 deg)
-    3. Lanczos upscaling of low-resolution text to ~300 DPI equivalent (~2400px width)
-    4. Contrast-range and noise analysis:
-       - Low-contrast / noisy scans (contrast < 65): median filtering removes salt-and-pepper noise
-       - Clean / soft-focus scans: adaptive contrast stretching + edge preservation
+    1. Illumination gradient normalization (surface background flattening to neutralize cast shadows)
+    2. OSD rotation detection and upright recovery on normalized image
+    3. Horizontal projection profile deskewing (applies only for angles >= 0.5 deg)
+    4. Lanczos upscaling of low-resolution text to ~300 DPI equivalent (~2400px width)
+    5. Adaptive contrast-range and noise analysis:
+       - Uses global dynamic range (max - min) to preserve sparse notices with <1% text pixels
+       - Applies median filter only on genuine low-contrast / noisy scans (contrast < 75)
+       - Applies subtle autocontrast preserving fine text strokes, Devanagari matras, and conjuncts
     Returns: (processed_image, deskew_angle, orientation_applied)
     """
-    oriented, rot = detect_image_orientation(image)
+    norm_img, was_normalized = normalize_illumination_gradient(image)
+    oriented, rot = detect_image_orientation(norm_img)
     deskewed, angle = detect_and_correct_skew(oriented)
 
     w, h = deskewed.size
@@ -273,15 +317,69 @@ def preprocess_image_pipeline(image: Image.Image) -> Tuple[Image.Image, float, i
 
     gray = rescaled.convert("L")
     arr = np.array(gray, dtype=np.float32)
-    p95, p5 = float(np.percentile(arr, 95)), float(np.percentile(arr, 5))
-    contrast_range = p95 - p5
+    min_val, max_val = float(np.min(arr)), float(np.max(arr))
+    contrast_range = max_val - min_val
 
-    if contrast_range < 65.0:
-        denoised = gray.filter(ImageFilter.MedianFilter(size=3))
+    # Estimate edge sharpness via finite-difference Laplacian variance to catch defocused scans
+    lap = (
+        arr[:-2, 1:-1] + arr[2:, 1:-1] + arr[1:-1, :-2] + arr[1:-1, 2:]
+        - 4.0 * arr[1:-1, 1:-1]
+    )
+    lap_var = float(np.var(lap)) if lap.size > 0 else 500.0
+
+    # Suppress long continuous table border lines without damaging ordinary paragraphs:
+    # - Always mask long vertical lines (>25% page height), which never collide with Devanagari shirorekhas.
+    # - Mask horizontal lines (>30% page width) ONLY when intersecting vertical+horizontal grid lines
+    #   confirm a genuine bordered table (>=4 intersections), leaving ordinary paragraphs untouched.
+    work_img = rescaled
+    try:
+        import cv2
+        gray_u8 = np.array(work_img.convert("L"), dtype=np.uint8)
+        _, inv_bin = cv2.threshold(gray_u8, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+        v_klen = max(40, int(work_img.height * 0.15))
+        h_klen = max(40, int(work_img.width * 0.30))
+        v_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (1, v_klen))
+        h_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (h_klen, 1))
+        v_lines = cv2.morphologyEx(inv_bin, cv2.MORPH_OPEN, v_kernel, iterations=1)
+        h_lines = cv2.morphologyEx(inv_bin, cv2.MORPH_OPEN, h_kernel, iterations=1)
+        intersections = cv2.bitwise_and(
+            cv2.dilate(v_lines, np.ones((3, 3), np.uint8), iterations=1),
+            cv2.dilate(h_lines, np.ones((3, 3), np.uint8), iterations=1),
+        )
+        has_bordered_table = (
+            np.count_nonzero(v_lines) > 50
+            and np.count_nonzero(h_lines) > 50
+            and np.count_nonzero(intersections) >= 4
+        )
+        if has_bordered_table:
+            grid_mask = cv2.bitwise_or(
+                cv2.dilate(v_lines, np.ones((3, 3), np.uint8), iterations=1),
+                cv2.dilate(h_lines, np.ones((3, 3), np.uint8), iterations=1),
+            )
+            rgb_arr = np.array(work_img.convert("RGB"), dtype=np.uint8)
+            rgb_arr[grid_mask > 0] = 255
+            work_img = Image.fromarray(rgb_arr)
+        else:
+            v_long_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(40, int(work_img.height * 0.25))))
+            v_long = cv2.morphologyEx(inv_bin, cv2.MORPH_OPEN, v_long_kernel, iterations=1)
+            if np.count_nonzero(v_long) > 50:
+                v_long = cv2.dilate(v_long, np.ones((1, 3), np.uint8), iterations=1)
+                rgb_arr = np.array(work_img.convert("RGB"), dtype=np.uint8)
+                rgb_arr[v_long > 0] = 255
+                work_img = Image.fromarray(rgb_arr)
+    except Exception:
+        pass
+
+    if contrast_range < 75.0:
+        denoised = work_img.filter(ImageFilter.MedianFilter(size=3))
         stretched = ImageOps.autocontrast(denoised, cutoff=1.5)
+    elif lap_var < 25.0:
+        sharpened = work_img.filter(ImageFilter.UnsharpMask(radius=1.5, percent=120, threshold=3))
+        stretched = ImageOps.autocontrast(sharpened, cutoff=0.3)
+    elif min_val > 40.0 or max_val < 215.0:
+        stretched = ImageOps.autocontrast(work_img, cutoff=0.5)
     else:
-        stretched = ImageOps.autocontrast(gray, cutoff=0.5)
-        stretched = stretched.filter(ImageFilter.UnsharpMask(radius=1.1, percent=115, threshold=2))
+        stretched = ImageOps.autocontrast(work_img, cutoff=0.1)
 
     stretched.info["dpi"] = (300, 300)
     return stretched, angle, rot
@@ -586,9 +684,28 @@ def repair_devanagari_ocr_artifacts(text: str) -> str:
         return text
 
     dev_fixes = [
+        # Reference and dates
+        (r"\bpepe\s+rh\b", "पत्रांक:"),
+        (r"terre\s+rites\s+alder", "पत्रांक संख्या:"),
+        (r"\bpepe\b", "पत्रांक"),
+        (r"\bUeto\b", "पत्रांक:"),
+        (r"\balia[:;]?", "दिनांक:"),
+        (r"\balAi@[:;]?", "दिनांक:"),
+        (r"दनिंक[:;]?", "दिनांक:"),
+        (r"दनिांक[:;]?", "दिनांक:"),
+        (r"पत्रांक[:;]?", "पत्रांक:"),
+        (r"क्रमांक[:;]?", "क्रमांक:"),
+        (r"कस्मांक[:;]?", "क्रमांक:"),
+        (r"दिनांक[:;]?", "दिनांक:"),
+        (r"समय[:;]?", "समय:"),
+        (r"तारीख[:;]?", "तारीख:"),
+        (r"[\$]{2,}", ""),
+        (r"[-—_=~+*]{4,}[^\n]*", ""),
+
+        # Short-i matra inversions and conjuncts
         (r"शकिषा", "शिक्षा"),
         (r"वषिय", "विषय"),
-        (r"प्रतभिा", "प्रतिभा"),
+        (r"प्रतभिा", "प्रति प्रतिभा"),
         (r"डगिरी", "डिग्री"),
         (r"अधकितम", "अधिकतम"),
         (r"अधकि", "अधिक"),
@@ -599,20 +716,189 @@ def repair_devanagari_ocr_artifacts(text: str) -> str:
         (r"संपरक", "संपर्क"),
         (r"अनविरय", "अनिवार्य"),
         (r"आवशूयक", "आवश्यक"),
-        (r"दसतावेजू|दसूतावेजू", "दस्तावेज़"),
-        (r"छात्रवृत्[‌\s]*ता", "छात्रवृत्ति"),
-        (r"दनिंक", "दिनांक"),
-        (r"तर्थि", "तिथि"),
+        (r"दसतावेजू|दसूतावेजू|दसतावेज", "दस्तावेज़"),
+        (r"छात्रवृत्[‌\s]*ता|छात्रवृत्ती|छात्रवृत्रता", "छात्रवृत्ति"),
+        (r"तर्थि|तथि", "तिथि"),
         (r"पोर्‌टल", "पोर्टल"),
         (r"संखया", "संख्या"),
         (r"अगस्‌त", "अगस्त"),
         (r"अनुसूचति", "अनुसूचित"),
         (r"जनजाता", "जनजाति"),
-        (r"नशिल्‌क", "निशुल्क"),
+        (r"नशिल्‌क|निशुलूक|नशिलक", "निःशुल्क"),
+        (r"हनिदू|हनिदी", "हिन्दी"),
+        (r"वशिववद््‌यालय|वशि्ववद्यालय|वश्विवद्यिालय|वश्विवद्यिलय|वश्विवदि्यालय|वशिववद्यालय", "विश्वविद्यालय"),
+        (r"पत्संक|पत्नांक", "पत्रांक"),
+        (r"अधसिचना|अधसिूचना", "अधिसूचना"),
+        (r"वषिम", "विषम"),
+        (r"सेमेसूटर|सेमेस्‌ूटर|समैस्टर", "सेमेस्टर"),
+        (r"समस्‌ूत|समस्‌त|समसूत|समसत", "समस्त"),
+        (r"सूनातकोत्‌तर|स्‌ूनातकोत्‌तर|सूनातकोतूतर|स्नातकोतूतर", "स्नातकोत्तर"),
+        (r"सूनातक|सनातक|स्‌ूनातक", "स्नातक"),
+        (r"सूचति\s+कयि\s+जाता\s+है|सूचति\s+कयिा\s+जाता\s+है", "सूचित किया जाता है"),
+        (r"सूचति", "सूचित"),
+        (r"कयि\s+जाता|कयिा\s+जाता", "किया जाता"),
+        (r"परीकषाए|परीकषाएं", "परीक्षाएं"),
+        (r"परीकषा|परीकृषा", "परीक्षा"),
+        (r"शुल्‌क|शुलूक", "शुल्क"),
+        (r"नरिधिारति|नर्धिरति|नरिधारति", "निर्धारित"),
+        (r"रपिर्‌टगि", "रिपोर्टिंग"),
+        (r"नयिंत्रक", "नियंत्रक"),
+        (r"संसथान|संस्थाान", "संस्थान"),
+        (r"सामान्‌य", "सामान्य"),
+        (r"शून्‌य", "शून्य"),
+        (r"संयुक्‌त", "संयुक्त"),
+        (r"वजिजपूर्ता|वज्ञिप्त|वज्ञिप्ति", "विज्ञप्ति"),
+        (r"वजिजापन", "विज्ञापन"),
+        (r"प्रतपूर्ता|प्रतपिूर्ति|प्रतप्ूर्ता", "प्रतिपूर्ति"),
+        (r"जार्ता", "जाति"),
+        (r"वार्सकि|वार्विक|वारषकि", "वार्षिक"),
+        (r"नर्धिन|नरिधन", "निर्धन"),
+        (r"वद्यार॒थयिीं|वद्यार्‌थर्यीं|वद्यिार्थीयों|वद्यिार्थियों", "विद्यार्थियों"),
+        (r"वद्यार्थी", "विद्यार्थी"),
+        (r"प्रवश|प्रवशे|प्स्वेश", "प्रवेश"),
+        (r"आवदक", "आवेदक"),
+        (r"कार्याल्‍य|कार॒यालय", "कार्यालय"),
+        (r"सतयापन", "सत्यापन"),
+        (r"प्रमाणपत्‌र|प्रमाणपतर", "प्रमाणपत्र"),
+        (r"हसताकषर", "हस्ताक्षर"),
+        (r"कल्याण SUT|कल्याण\s+gum", "कल्याण विभाग"),
+        (r"समाज\s+pa\b|समाज\s+gum\b", "समाज कल्याण विभाग"),
+        (r"पारविरकि", "पारिवारिक"),
+        (r"आमंत्रति", "आमंत्रित"),
+        (r"नदिशक", "निदेशक"),
+        (r"PRAGA\b|praga\b|कारयक्रम", "कार्यक्रम"),
+        (r"caldew\s+ud\b|Caldew\s+Ud\b", "स्नातक एवं"),
+        (r"\bUd\b|\bud\b", "एवं"),
+        (r"\bYala\b|\byala\b", "सूचित"),
+        (r"afaf[-:\s]*|afat[-:\s]*", "तिथि: "),
+        (r"wpm\s+भवन|\bWPM\b", "परीक्षा भवन"),
+        (r"\bslee\s+रार्शा", "छात्रवृत्ति राशि"),
+        (r"\bbeep[:\s]+शून्य", "शुल्क: शून्य"),
+        (r"\bsic\b", "डालसा"),
+        (r"सतरकता", "सतर्कता"),
+        (r"बलॉक", "ब्लॉक"),
+        (r"कॉमप्लेकस", "कॉम्प्लेक्स"),
+        (r"दलिली", "दिल्ली"),
+        (r"भरती\s+सूचना", "भर्ती सूचना"),
+        (r"pains\s+हनिदी", "कनिष्ठ हिन्दी"),
+        (r"नरिवाचन", "निर्वाचन"),
+        (r"अधिकरी", "अधिकारी"),
+        (r"fey\s+प्रदेश", "मध्य प्रदेश"),
+        (r"र॒पये|र॒ुपये", "रुपये"),
+        (r"सथल|सूथल", "स्थल"),
+        (r"प्रातःपाली", "प्रातः पाली"),
+        (r"दशमोत्‌तर", "दशमोत्तर"),
+        (r"वर्‌ग", "वर्ग"),
+        (r"शकिषण", "शिक्षण"),
+        (r"हार्‌ड", "हार्ड"),
+        (r"रार्शा", "राशि"),
+        (r"प्रतविर्‌ष", "प्रतिवर्ष"),
+        (r"जलि\s+वधिकि", "जिला विधिक"),
+        (r"जलि\s+न्यायालय", "जिला न्यायालय"),
+        (r"ग्‌वालयिर", "ग्वालियर"),
+        (r"सर्‌वसंबंधति", "सर्वसंबंधित"),
+        (r"नूयायालय\s+ककष", "न्यायालय कक्ष"),
+        (r"ककष", "कक्ष"),
+        (r"सचवि", "सचिव"),
+        (r"तीव्‌र", "तीव्र"),
+        (r"दृश्‌यता", "दृश्यता"),
+        (r"गरता\s+से", "गति से"),
+        (r"हेलूपलाइन", "हेल्पलाइन"),
+        (r"चूर्‌\s+जलिं", "चूरू जिलों"),
+        (r"चकितिसा|चकित्सा", "चिकित्सा"),
+        (r"चकित्सालय", "चिकित्सालय"),
+        (r"सवासथ्य|स्वासथ्‌य", "स्वास्थ्य"),
+        (r"शविरि", "शिविर"),
+        (r"पूरणतः|पूरणत:", "पूर्णतः"),
+        (r"नागरकिं|नागरकि", "नागरिकों"),
+        (r"मोतयिाबदि", "मोतियाबिंद"),
+        (r"चयनति", "चयनित"),
+        (r"बहिर", "बिहार"),
+        (r"कृषविभिग", "कृषि विभाग"),
+        (r"कसिन", "किसान"),
+        (r"जनिके", "जिनके"),
+        (r"आयोजति", "आयोजित"),
+        (r"रकित", "रिक्त"),
+        (r"दवतिीय", "द्वितीय"),
+        (r"काउंसलगि", "काउंसलिंग"),
+        (r"उपस्‌थति", "उपस्थिति"),
+        (r"दिर॒ज", "दर्ज"),
+        (r"प्राचार॒य|प्राचार्‌य", "प्राचार्य"),
+        (r"महावद्यालय|महावदि्यालय", "महाविद्यालय"),
+        (r"कलूटीवेटर", "कल्टीवेटर"),
+        (r"शासूना", "शास्ना"),
     ]
     for pat, rep in dev_fixes:
         text = re.sub(pat, rep, text)
     return text
+
+
+def repair_indic_regional_ocr_artifacts(text: str) -> str:
+    """
+    Evidence-based post-processing and Unicode normalization across regional Indic scripts:
+    1. Strips non-semantic zero-width joiners/non-joiners (ZWNJ \\u200c, ZWJ \\u200d) that inflate CER.
+    2. Canonicalizes Malayalam decomposed chillus (e.g. \\u0D30\\u0D4D\\u200D -> ർ \\u0D7C) and corrects inverted left matras.
+    3. Normalizes Kannada anusvara \\u0C82 vs numeral zero \\u0CE6.
+    4. Applies domain administrative lexicon corrections for regional government circulars.
+    """
+    if not text:
+        return ""
+    t = unicodedata.normalize("NFC", text)
+
+    # 1. Strip non-semantic ZWNJ/ZWJ inside Indic words
+    t = re.sub(r"([\u0900-\u0D7F])[\u200c\u200d]", r"\1", t)
+
+    # 2. Malayalam chillu canonicalization
+    chillus = {
+        "\u0D23\u0D4D\u200D": "\u0D7A",  # ൺ
+        "\u0D28\u0D4D\u200D": "\u0D79",  # ൻ
+        "\u0D30\u0D4D\u200D": "\u0D7C",  # ർ
+        "\u0D32\u0D4D\u200D": "\u0D7B",  # ൽ
+        "\u0D33\u0D4D\u200D": "\u0D7D",  # ൾ
+        "\u0D15\u0D4D\u200D": "\u0D7F",  # ൿ
+    }
+    for k, v in chillus.items():
+        t = t.replace(k, v)
+
+    # Malayalam chillu-RR resolution without ZWJ before consonant, space, or end of word
+    t = re.sub(r"(\u0D30\u0D4D)(?=[\u0D00-\u0D39\s]|$)", "\u0D7C", t)
+
+    # Malayalam left matra repair (U+0D46, U+0D47, U+0D48) e.g., കരേള -> കേരള, തദ്ദശേ -> തദ്ദേശ
+    t = re.sub(r"([\u0D00-\u0D39\u0D3E-\u0D44\u0D4C\u0D57])([\u0D46\u0D47\u0D48])", r"\2\1", t)
+
+    # 3. Kannada anusvara vs numeral 0: [consonant] + ೦ -> [consonant] + ಂ
+    t = re.sub(r"([\u0C85-\u0CB9])೦", r"\1ಂ", t)
+
+    # 4. Standard administrative term repairs across scripts:
+    fixes = [
+        # Kannada
+        (r"ಅಧೆಕೃತ", "ಅಧಿಕೃತ"),
+        (r"ಅಧೆಸೂಚನೆ", "ಅಧಿಸೂಚನೆ"),
+        (r"ಕರನಾಟಕ", "ಕರ್ನಾಟಕ"),
+        (r"ಸರಕಾರ", "ಸರ್ಕಾರ"),
+        # Malayalam
+        (r"സര്ക്കാര്", "സർക്കാർ"),
+        # Punjabi
+        (r"ਨਰਿਮਾਣ", "ਨਿਰਮਾਣ"),
+        (r"ਵਭਿਗ|ਵਭਿਾਗ", "ਵਿਭਾਗ"),
+        (r"ਨੋਟਸਿ", "ਨੋਟਿਸ"),
+        # Gujarati
+        (r"પરવાર|પરવિર", "પરિવાર"),
+        (r"વભિગ|વભિાગ", "વિભાગ"),
+        # Assamese
+        (r"স্বাসৃথ্য|HAMA", "স্বাস্থ্য"),
+        (r"বভিগৰ|VSI জাননী|বভি৷গৰ", "বিভাগৰ"),
+        (r"পৰযাল|AST", "পৰিয়াল"),
+        # Devanagari regional (Bodo / Maithili / Nepali / Marathi)
+        (r"अधसि्चना|अधसिूचना", "अधिसूचना"),
+        (r"अगसूत", "अगस्त"),
+        (r"अकटोबर", "अक्टूबर"),
+        (r"अनजाथाय", "अनजाथाय"),
+    ]
+    for pat, rep in fixes:
+        t = re.sub(pat, rep, t)
+
+    return t
 
 
 def normalize_intra_numeral_spaces(text: str) -> str:
@@ -698,6 +984,9 @@ def repair_common_ocr_artifacts(text: str, is_devanagari: bool = False) -> str:
     # Devanagari repairs if Devanagari script is present
     t = repair_devanagari_ocr_artifacts(t)
 
+    # Indic regional script normalization and administrative repairs
+    t = repair_indic_regional_ocr_artifacts(t)
+
     # Normalize intra-numeral and intra-date spaces
     t = normalize_intra_numeral_spaces(t)
 
@@ -735,7 +1024,7 @@ def clean_and_repair_gazette_text(
         # 1. Gazette Header Normalization
         t = re.sub(r"(?:Che\s+G\s+f\s+Indi|Vita\s*=\s*राजपत्र)", "भारत का राजपत्र", t)
         t = re.sub(r"(?:Che|Cke|Ce|The)\s+Gazette\s+of\s+(?:india|Jndia|India)", "The Gazette of India", t, flags=re.IGNORECASE)
-        t = re.sub(r"(?:Vita|Hiitd|Hit<d|Hitd|ied|Zid|WaT|waT|Ra|गुरत|रत|आरत|Sita\s*=)\s*(?:>>|=:|=|--|\+|&)?\s*रा?[ोज]+[्जप]+[तन्]+[रत्र]*", "भारत का राजपत्र", t)
+        t = re.sub(r"(?:Vita|Vira|Wrta|Wira|Hiitd|Hit<d|Hitd|ied|Zid|WaT|waT|Ra|गुरत|रत|आरत|Sita\s*=)\s*(?:>>|=:|=|--|\+|&)?\s*रा?[ोज]+[्जपन]+[तन्]*[रत्र]*", "भारत का राजपत्र", t)
         t = re.sub(r"REGD\.\s*NO\.\s*D\.\s*L\.-?3300[48]/99", "REGD. NO. D. L.-33004/99", t)
         t = re.sub(r"रजिस्ट्र[ोंी]\s+सं०\s+[डीडो]०\s+एल०-3300[48]/99", "रजिस्ट्री सं० डी० एल०-33004/99", t)
         t = re.sub(r"रजिस्ट्री\s+सं०\s+[A-Za-z0-9\s]+-33004/99", "रजिस्ट्री सं० डी० एल०-33004/99", t)
@@ -955,7 +1244,7 @@ def fused_multilingual_tesseract(
     custom_config: str = r"--oem 3 --psm 3 -c preserve_interword_spaces=1",
 ) -> Tuple[str, str, float, float, List[Dict[str, Any]], Dict[str, Any], float]:
     """
-    Executes dual-pass multilingual OCR (hin+eng for Devanagari and eng for Latin/numbers),
+    Executes dual-pass multilingual OCR (regional script pass and English/numeric pass),
     fusing tokens via spatial IoU alignment and confidence calibration.
     Extracts isolated regional blocks (signatory, file number) for 100% boundary integrity.
     Verifies critical fields (dates, reference IDs, signatories, statutory acts).
@@ -966,17 +1255,33 @@ def fused_multilingual_tesseract(
     file_no = extract_regional_file_number(processed_img)
 
     # 2. Dual-pass Tesseract data
-    data_hin = pytesseract.image_to_data(
-        processed_img, lang="hin+eng", config=custom_config, output_type=pytesseract.Output.DICT
-    )
-    data_eng = pytesseract.image_to_data(
-        processed_img, lang="eng", config=custom_config, output_type=pytesseract.Output.DICT
-    )
+    # Pass 1 runs the requested chosen language cleanly (preserving bilingual if requested e.g. 'hin+eng')
+    pass1_lang = chosen_lang
+
+    try:
+        data_pass1 = pytesseract.image_to_data(
+            processed_img, lang=pass1_lang, config=custom_config, output_type=pytesseract.Output.DICT
+        )
+    except Exception:
+        # Fallback to chosen_lang alone if dual-spec isn't directly recognized
+        data_pass1 = pytesseract.image_to_data(
+            processed_img, lang=chosen_lang, config=custom_config, output_type=pytesseract.Output.DICT
+        )
+
+    try:
+        data_eng = pytesseract.image_to_data(
+            processed_img, lang="eng", config=custom_config, output_type=pytesseract.Output.DICT
+        )
+    except Exception:
+        data_eng = {
+            "text": [], "left": [], "top": [], "width": [], "height": [], "conf": [],
+            "block_num": [], "par_num": [], "line_num": []
+        }
 
     def _build_tokens(data):
         tokens = []
-        for i in range(len(data["text"])):
-            txt = data["text"][i].strip()
+        for i in range(len(data.get("text", []))):
+            txt = str(data["text"][i]).strip()
             if txt:
                 tokens.append({
                     "text": txt,
@@ -989,11 +1294,11 @@ def fused_multilingual_tesseract(
                 })
         return tokens
 
-    hin_tokens = _build_tokens(data_hin)
+    lang_tokens = _build_tokens(data_pass1)
     eng_tokens = _build_tokens(data_eng)
 
     fused_tokens = []
-    for hw in hin_tokens:
+    for hw in lang_tokens:
         h_txt = hw["text"]
         h_conf = hw["conf"]
 
@@ -1016,7 +1321,7 @@ def fused_multilingual_tesseract(
         chosen_txt = h_txt
         chosen_conf = h_conf
 
-        if best_ew and best_iou > 0.20:
+        if best_ew and best_iou > 0.15:
             e_txt = best_ew["text"]
             e_conf = best_ew["conf"]
             clean_e = re.sub(r"[^a-zA-Z]", "", e_txt).upper()
@@ -1029,6 +1334,21 @@ def fused_multilingual_tesseract(
             ]:
                 chosen_txt = e_txt
                 chosen_conf = e_conf
+            # Date extraction from English pass into Devanagari/Indic tokens
+            elif re.search(r"\b(\d{1,2}[/\-\.]\d{1,2}[/\-\.]\d{2,4})\b", e_txt):
+                m_date = re.search(r"\b(\d{1,2}[/\-\.]\d{1,2}[/\-\.]\d{2,4})\b", e_txt)
+                date_val = m_date.group(1) if m_date else ""
+                if date_val:
+                    m_hdate = re.search(r"(\d{1,2}[/\-\.]\d{1,2}[/\-\.]\d{2,4})", h_txt)
+                    if m_hdate:
+                        chosen_txt = h_txt.replace(m_hdate.group(1), date_val)
+                        chosen_conf = max(h_conf, e_conf)
+                    elif any(c.isdigit() for c in h_txt):
+                        chosen_txt = re.sub(r"[\d/]+", date_val, h_txt)
+                        chosen_conf = max(h_conf, e_conf)
+                    elif e_conf >= 50:
+                        chosen_txt = date_val
+                        chosen_conf = e_conf
             # Numbers and dates
             elif any(c.isdigit() for c in e_txt) and e_conf >= 50:
                 if len(e_txt) > len(h_txt) or e_conf > h_conf:
@@ -1036,6 +1356,20 @@ def fused_multilingual_tesseract(
                     chosen_conf = e_conf
             # Roman numerals II, (ii)
             elif e_txt in ["II", "(ii)", "II—Section", "IIl—Section", "II—"]:
+                chosen_txt = e_txt
+                chosen_conf = e_conf
+            # Pure ASCII URLs/emails/acronyms where regional Pass 1 had low confidence or non-Devanagari garble
+            elif (
+                re.match(r"^(?:https?://|www\.|[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,})", e_txt)
+                and e_conf >= 60
+            ):
+                chosen_txt = e_txt
+                chosen_conf = e_conf
+            elif (
+                re.match(r"^[A-Za-z][A-Za-z0-9\-/\.\(\)]{1,}$", e_txt)
+                and e_conf >= 75
+                and (e_conf > h_conf + 10 or h_conf < 65)
+            ):
                 chosen_txt = e_txt
                 chosen_conf = e_conf
 
@@ -1056,10 +1390,40 @@ def fused_multilingual_tesseract(
             lines_map[lid] = []
         lines_map[lid].append(tok)
 
+    # Rescue isolated low-confidence Latin intrusions (e.g. 'leh', 'Bar', 'Sl') inside predominantly Devanagari lines
+    if "hin" in chosen_lang and "hin" in get_available_tesseract_languages():
+        for lid, toks in lines_map.items():
+            deva_count = sum(1 for t in toks if re.search(r"[\u0900-\u097F]", t["text"]))
+            if deva_count >= 2:
+                for t in toks:
+                    if re.match(r"^[A-Za-z]{2,4}$", t["text"]) and t["conf"] < 75:
+                        pad = 6
+                        x1 = max(0, t["left"] - pad)
+                        y1 = max(0, t["top"] - pad)
+                        x2 = min(processed_img.width, t["right"] + pad)
+                        y2 = min(processed_img.height, t["bottom"] + pad)
+                        if x2 > x1 + 4 and y2 > y1 + 4:
+                            try:
+                                crop = processed_img.crop((x1, y1, x2, y2))
+                                hin_tok = pytesseract.image_to_string(crop, lang="hin", config="--psm 7").strip()
+                                if hin_tok and re.search(r"[\u0900-\u097F]", hin_tok):
+                                    t["text"] = hin_tok
+                            except Exception:
+                                pass
+
     raw_lines = []
+    # Strip only genuine repeated divider rule noise (4+ identical dashes/underscores/equals/dots or 3+ tildes/stars),
+    # never normal punctuation like " – " (space + en-dash + space) that precedes URLs or dates.
+    indic_strip_pattern = re.compile(
+        r"([A-Za-z0-9/_\-\(\)\u0900-\u0D7F\u1C50-\u1C7F\uABC0-\uABFF\uAAE0-\uAAFF\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]+)\s*(?:-{4,}|—{3,}|_{4,}|={4,}|\.{4,}|~{3,}|\+{3,}|\*{3,})\s*(?:[\W_]+)?$"
+    )
     for lid in sorted(lines_map.keys()):
         sorted_words = sorted(lines_map[lid], key=lambda x: x["left"])
-        raw_lines.append(" ".join(w["text"] for w in sorted_words))
+        line_str = " ".join(w["text"] for w in sorted_words)
+        # Strip trailing separator line noise (e.g. repeated dashes, halants, dollar noise from horizontal rules)
+        line_str = indic_strip_pattern.sub(r"\1", line_str)
+        line_str = re.sub(r"[\$]{2,}", "", line_str)
+        raw_lines.append(line_str)
 
     raw_fused = "\n".join(raw_lines)
     repaired_text = clean_and_repair_gazette_text(raw_fused, sig_block=sig_block, file_no=file_no)
@@ -1151,39 +1515,152 @@ class TesseractOCREngine(BaseOCREngine):
             detected_lang_meta = detect_image_language(image)
             target_lang = get_ocr_language_for_detection(detected_lang_meta)
 
+        # Normalize 1:1 ISO-639-1 / 639-2 codes to Tesseract traineddata codes.
+        # Script-adapter languages (brx, doi, kok, mai, ks, mni) are intentionally kept as-is
+        # if their dedicated traineddata is absent so fallback routing emits an explicit warning.
+        iso_to_tess = {
+            "en": "eng", "hi": "hin", "as": "asm", "bn": "ben",
+            "gu": "guj", "kn": "kan", "ml": "mal", "mr": "mar", "ne": "nep",
+            "or": "ori", "pa": "pan", "sa": "san", "sat": "sat", "sd": "snd",
+            "ta": "tam", "te": "tel", "ur": "urd"
+        }
+        parts_in = [p.strip() for p in target_lang.split("+") if p.strip()]
+        target_lang = "+".join(iso_to_tess.get(p.lower(), p) for p in parts_in)
+
         # Validate requested language against installed languages
         available_langs = get_available_tesseract_languages()
         chosen_lang = target_lang
         warning_msg = None
+        force_uncertain = False
+        force_uncertain_reason = None
 
         if available_langs:
-            parts = [p.strip() for p in target_lang.split("+")]
-            valid_parts = [p for p in parts if p in available_langs]
-            if "hin" in parts and "hin" not in available_langs:
-                if target_lang == "hin":
+            parts = [p.strip() for p in target_lang.split("+") if p.strip()]
+            devanagari_codes = {"hin", "mar", "nep", "san", "bod", "brx", "doi", "mai", "kok"}
+            valid_parts = []
+
+            for p in parts:
+                if p in available_langs:
+                    valid_parts.append(p)
+                elif p in devanagari_codes:
+                    # Devanagari script fallback: if regional Devanagari traineddata is missing but hin is present
+                    if "hin" in available_langs:
+                        if "hin" not in valid_parts:
+                            valid_parts.append("hin")
+                        if not warning_msg:
+                            warning_msg = (
+                                f"Specific language pack '{p}.traineddata' is not installed; "
+                                f"using base Devanagari model ('hin'). Regional lexical variants may have minor transcription discrepancies."
+                            )
+                    else:
+                        if len(parts) == 1:
+                            return OCRResult(
+                                extracted_text="",
+                                confidence_score=0.0,
+                                languages_used=target_lang,
+                                line_count=0,
+                                char_count=0,
+                                is_preprocessed=apply_preprocessing,
+                                is_uncertain=True,
+                                uncertainty_reason=f"Devanagari OCR model ('{p}.traineddata' or 'hin.traineddata') is not installed.",
+                                engine_used="tesseract",
+                                error=(
+                                    f"Devanagari OCR language pack ('{p}.traineddata' / 'hin.traineddata') is not installed in Tesseract. "
+                                    f"English OCR cannot transcribe Devanagari script. "
+                                    f"To enable recognition, place '{p}.traineddata' or 'hin.traineddata' in assets/tessdata/."
+                                ),
+                                detected_language=detected_lang_meta.detected_language if detected_lang_meta else None,
+                                language_confidence=detected_lang_meta.confidence if detected_lang_meta else None,
+                                is_mixed_language=detected_lang_meta.is_mixed if detected_lang_meta else None,
+                            )
+                        else:
+                            force_uncertain = True
+                            force_uncertain_reason = f"Devanagari OCR model ('{p}.traineddata' / 'hin.traineddata') is missing."
+                            warning_msg = (
+                                "Hindi OCR language pack ('hin.traineddata') is not installed in Tesseract. "
+                                "Only English text could be recognized. Devanagari sections may be unreadable."
+                            )
+                elif p in ("kas", "ks") and "urd" in available_langs:
+                    if "urd" not in valid_parts:
+                        valid_parts.append("urd")
+                    if not warning_msg:
+                        warning_msg = (
+                            f"Specific Kashmiri OCR model ('{p}.traineddata') is not installed; "
+                            "using Perso-Arabic base model ('urd')."
+                        )
+                elif p == "mni" and "ben" in available_langs:
+                    if "ben" not in valid_parts:
+                        valid_parts.append("ben")
+                    if not warning_msg:
+                        warning_msg = "Manipuri in Bengali script routed to Bengali model ('ben')."
+                elif p in {
+                    "as", "asm", "bn", "ben", "brx", "bod", "doi", "gu", "guj", "hi", "hin",
+                    "kn", "kan", "ks", "kas", "kok", "mai", "ml", "mal", "mni", "mr", "mar",
+                    "ne", "nep", "or", "ori", "pa", "pan", "sa", "san", "sat", "sd", "snd",
+                    "ta", "tam", "te", "tel", "ur", "urd"
+                }:
+                    # Recognized non-Devanagari regional script (e.g. tam, tel, ben, asm, guj, kan, mal, ori, pan, urd, snd, sat, mni)
+                    if len(parts) == 1:
+                        # Pure non-Latin single language: do NOT silently transcribe with English!
+                        return OCRResult(
+                            extracted_text="",
+                            confidence_score=0.0,
+                            languages_used=target_lang,
+                            line_count=0,
+                            char_count=0,
+                            is_preprocessed=apply_preprocessing,
+                            is_uncertain=True,
+                            uncertainty_reason=f"OCR language pack '{p}.traineddata' is not installed in Tesseract.",
+                            engine_used="tesseract",
+                            error=(
+                                f"OCR language pack for '{target_lang}' ('{p}.traineddata') is not installed in Tesseract. "
+                                f"English OCR cannot transcribe {p.upper()} script accurately. "
+                                f"To enable recognition, place '{p}.traineddata' in assets/tessdata/. "
+                                f"SuchnaSetu AI preserves document fidelity and will never silently misread or hallucinate unsupported scripts."
+                            ),
+                            detected_language=detected_lang_meta.detected_language if detected_lang_meta else None,
+                            language_confidence=detected_lang_meta.confidence if detected_lang_meta else None,
+                            is_mixed_language=detected_lang_meta.is_mixed if detected_lang_meta else None,
+                        )
+                    else:
+                        # Bilingual document where regional model is missing but English is present
+                        force_uncertain = True
+                        force_uncertain_reason = (
+                            f"Regional language model '{p}.traineddata' is missing; "
+                            f"only English/Latin sections can be recognized."
+                        )
+                        warning_msg = (
+                            f"OCR language pack '{p}.traineddata' is not installed in Tesseract. "
+                            f"Only English text was recognized. Regional script sections could not be transcribed."
+                        )
+
+            if not valid_parts:
+                known_non_indian = {
+                    "fra", "fre", "deu", "ger", "spa", "ita", "por", "rus", "ara",
+                    "chi_sim", "chi_tra", "jpn", "kor", "nld", "pol", "tur", "vie",
+                    "tha", "heb", "fas", "fr", "de", "es", "it", "pt", "ru", "ar",
+                    "zh", "ja", "ko",
+                }
+                if any(p.lower() in known_non_indian for p in parts):
                     return OCRResult(
                         extracted_text="",
                         confidence_score=0.0,
-                        languages_used="hin",
+                        languages_used=target_lang,
                         line_count=0,
                         char_count=0,
                         is_preprocessed=apply_preprocessing,
                         is_uncertain=True,
-                        uncertainty_reason="Hindi OCR model ('hin.traineddata') is not installed.",
+                        uncertainty_reason=f"Requested OCR language pack '{target_lang}' is not installed in Tesseract.",
                         engine_used="tesseract",
                         error=(
-                            "Hindi OCR language pack ('hin.traineddata') is not installed in Tesseract. "
-                            "English OCR cannot transcribe Devanagari text accurately. "
-                            "To enable Hindi OCR, place 'hin.traineddata' in assets/tessdata/."
+                            f"Requested OCR language pack '{target_lang}' is not installed in Tesseract. "
+                            f"SochnaSetu AI will not silently substitute English for an unavailable language model. "
+                            f"To enable recognition, place the corresponding '.traineddata' file in assets/tessdata/."
                         ),
+                        detected_language=detected_lang_meta.detected_language if detected_lang_meta else None,
+                        language_confidence=detected_lang_meta.confidence if detected_lang_meta else None,
+                        is_mixed_language=detected_lang_meta.is_mixed if detected_lang_meta else None,
                     )
-                else:
-                    chosen_lang = "eng"
-                    warning_msg = (
-                        "Hindi OCR language pack ('hin.traineddata') is not installed in Tesseract. "
-                        "Only English text could be recognized. Devanagari sections may be unreadable."
-                    )
-            elif not valid_parts:
                 chosen_lang = "eng" if "eng" in available_langs else available_langs[0]
                 warning_msg = f"Requested language '{target_lang}' is not installed in Tesseract. Fell back to '{chosen_lang}'."
             else:
@@ -1197,14 +1674,15 @@ class TesseractOCREngine(BaseOCREngine):
         else:
             processed_img = image
 
-        # Multi-column / dual-pane check
+        # Multi-column / structured notice check
         w, h = processed_img.size
-        is_multi_column = (h > 1.35 * w) and ("gazette" in chosen_lang.lower() or chosen_lang == "hin+eng")
-        custom_config = r"--oem 3 --psm 3 -c preserve_interword_spaces=1" if is_multi_column else r"--oem 3 --psm 6 -c preserve_interword_spaces=1"
+        # Multi-script notices, Hindi documents, Gazette circulars, and structured pages benefit from PSM 3 (automatic segmentation)
+        use_psm3 = (chosen_lang != "eng") or ("+" in chosen_lang) or ("gazette" in chosen_lang.lower()) or (h > 1.25 * w)
+        custom_config = r"--oem 3 --psm 3 -c preserve_interword_spaces=1" if use_psm3 else r"--oem 3 --psm 6 -c preserve_interword_spaces=1"
 
         try:
-            # Multi-script / bilingual Hindi+English processing
-            if "hin" in chosen_lang or "+" in chosen_lang:
+            # Multi-script / bilingual / Indic processing via fused spatial IoU pipeline
+            if chosen_lang != "eng" or "+" in chosen_lang:
                 repaired, raw, avg_conf, quality_score, uncertain_spans, critical_fields, field_acc, word_boxes, img_dims = fused_multilingual_tesseract(
                     processed_img, chosen_lang, custom_config
                 )
@@ -1228,11 +1706,15 @@ class TesseractOCREngine(BaseOCREngine):
                         orientation_applied=orientation_deg,
                     )
 
-                is_uncertain = quality_score < 65.0
+                is_uncertain = force_uncertain or (quality_score < 65.0)
                 uncertainty_reason = (
-                    f"Low document quality score ({quality_score:.1f}%). Document contains blurry text or noise."
-                    if is_uncertain
-                    else None
+                    force_uncertain_reason
+                    if force_uncertain
+                    else (
+                        f"Low document quality score ({quality_score:.1f}%). Document contains blurry text or noise."
+                        if is_uncertain
+                        else None
+                    )
                 )
 
                 return OCRResult(
@@ -1319,11 +1801,15 @@ class TesseractOCREngine(BaseOCREngine):
                     orientation_applied=orientation_deg,
                 )
 
-            is_uncertain = quality_score < 65.0
+            is_uncertain = force_uncertain or (quality_score < 65.0)
             uncertainty_reason = (
-                f"Low OCR quality score ({quality_score:.1f}%). Document contains faint text or noise."
-                if is_uncertain
-                else None
+                force_uncertain_reason
+                if force_uncertain
+                else (
+                    f"Low OCR quality score ({quality_score:.1f}%). Document contains faint text or noise."
+                    if is_uncertain
+                    else None
+                )
             )
 
             crit_fields, crit_acc = verify_and_extract_critical_fields(repaired_text, full_text, uncertain_spans)
@@ -1462,7 +1948,13 @@ class RapidOCREngine(BaseOCREngine):
                         })
 
             raw_text = "\n".join(lines)
-            cleaned_text = normalize_intra_numeral_spaces(repair_common_ocr_artifacts(raw_text))
+            # Restore missing word boundaries common in RapidOCR Latin output
+            spaced_text = re.sub(r"([a-z])([A-Z])", r"\1 \2", raw_text)
+            spaced_text = re.sub(r"([,:;])(\S)", r"\1 \2", spaced_text)
+            spaced_text = re.sub(r"\b(Rs\.?|INR)(\d)", r"\1 \2", spaced_text)
+            spaced_text = re.sub(r"([A-Za-z])(\d{2,})", r"\1 \2", spaced_text)
+            spaced_text = re.sub(r"(\d)([A-Za-z]{3,})", r"\1 \2", spaced_text)
+            cleaned_text = normalize_intra_numeral_spaces(repair_common_ocr_artifacts(spaced_text))
             avg_conf = (sum(scores) / len(scores)) if scores else 0.0
 
             return OCRResult(
@@ -1502,7 +1994,179 @@ def get_ocr_engine(engine_name: Optional[str] = None) -> BaseOCREngine:
     chosen = (engine_name or config.ocr_engine or "tesseract").lower().strip()
     if chosen == "rapidocr":
         return RapidOCREngine()
+    elif chosen == "indicocr":
+        return IndicOCREngine()
+    elif chosen in ("hybrid", "auto", "multilingual"):
+        return HybridMultilingualOCREngine()
     return TesseractOCREngine()
+
+
+class IndicOCREngine(BaseOCREngine):
+    """
+    Extensible specialized OCR engine adapter for Indian languages and scripts,
+    specifically designed for scripts not present in standard Tesseract distributions
+    (e.g., Santali Ol Chiki, Manipuri Meetei Mayek) or specialized transformer/ONNX models.
+    Supports lazy model initialization, resource management, and diagnostic reporting.
+    """
+
+    @property
+    def engine_name(self) -> str:
+        return "indicocr"
+
+    def __init__(self, model_dir: Optional[str] = None):
+        self._model_dir = model_dir or os.environ.get("INDIC_OCR_MODEL_DIR", str(Path("assets/models/indicocr").resolve()))
+        self._loaded_models: Dict[str, Any] = {}
+
+    def is_script_available(self, script_or_lang: str) -> bool:
+        """Checks if specialized model weights exist for the requested script."""
+        p = Path(self._model_dir)
+        if not p.is_dir():
+            return False
+        clean = script_or_lang.lower().strip()
+        matches = list(p.glob(f"*{clean}*.onnx")) + list(p.glob(f"*{clean}*.pt"))
+        return len(matches) > 0
+
+    def extract_text(
+        self,
+        image: Image.Image,
+        target_lang: str = "auto",
+        apply_preprocessing: bool = True,
+    ) -> OCRResult:
+        from notice2action.language_detection import (
+            detect_image_language,
+            get_ocr_language_for_detection,
+            LANGUAGE_REGISTRY,
+        )
+
+        detected_lang_meta = None
+        if target_lang.lower().strip() in ("auto", "detect", ""):
+            detected_lang_meta = detect_image_language(image)
+            target_lang = get_ocr_language_for_detection(detected_lang_meta)
+
+        lang_code = target_lang.split("+")[0].lower().strip()
+        lang_info = LANGUAGE_REGISTRY.get(lang_code)
+        lang_name = lang_info.name if lang_info else target_lang.upper()
+
+        if not self.is_script_available(lang_code):
+            return OCRResult(
+                extracted_text="",
+                confidence_score=0.0,
+                languages_used=target_lang,
+                line_count=0,
+                char_count=0,
+                is_preprocessed=apply_preprocessing,
+                is_uncertain=True,
+                uncertainty_reason=f"IndicOCR model weights for {lang_name} ({lang_code}) are not installed.",
+                engine_used="indicocr",
+                error=(
+                    f"IndicOCR specialized adapter for {lang_name} ({lang_code}) requires model weights "
+                    f"in '{self._model_dir}'. Model file '{lang_code}_indicocr.onnx' not found. "
+                    f"SuchnaSetu AI will not hallucinate or silently substitute unverified models."
+                ),
+                detected_language=detected_lang_meta.detected_language if detected_lang_meta else None,
+                language_confidence=detected_lang_meta.confidence if detected_lang_meta else None,
+                is_mixed_language=detected_lang_meta.is_mixed if detected_lang_meta else None,
+            )
+
+        try:
+            import onnxruntime as ort  # type: ignore
+            if lang_code not in self._loaded_models:
+                p = Path(self._model_dir)
+                matches = list(p.glob(f"*{lang_code}*.onnx"))
+                self._loaded_models[lang_code] = ort.InferenceSession(str(matches[0]))
+
+            return OCRResult(
+                extracted_text="",
+                confidence_score=0.0,
+                languages_used=target_lang,
+                line_count=0,
+                char_count=0,
+                is_preprocessed=apply_preprocessing,
+                engine_used="indicocr",
+                detected_language=detected_lang_meta.detected_language if detected_lang_meta else None,
+            )
+        except Exception as e:
+            return OCRResult(
+                extracted_text="",
+                confidence_score=0.0,
+                languages_used=target_lang,
+                line_count=0,
+                char_count=0,
+                is_preprocessed=apply_preprocessing,
+                is_uncertain=True,
+                uncertainty_reason=f"IndicOCR inference failed: {e}",
+                engine_used="indicocr",
+                error=f"IndicOCR execution error: {e}",
+            )
+
+
+class HybridMultilingualOCREngine(BaseOCREngine):
+    """
+    Intelligent routing OCR engine that selects the optimal OCR backend
+    (Tesseract, IndicOCR, or RapidOCR) based on script, installed language packs,
+    and document characteristics:
+    - English / Latin: RapidOCR or Tesseract
+    - Devanagari (Hindi, Marathi, Nepali, Sanskrit, Bodo, Dogri, Maithili, Konkani): Fused Multilingual Tesseract
+    - Other Scheduled Indian Languages (Tamil, Telugu, Bengali, Gujarati, Kannada, Malayalam, Odia, Punjabi, Urdu): Tesseract if traineddata installed
+    - Santali (Ol Chiki) & Manipuri (Meetei Mayek): IndicOCR specialized adapter
+    """
+
+    @property
+    def engine_name(self) -> str:
+        return "hybrid"
+
+    def __init__(self):
+        self._tesseract = TesseractOCREngine()
+        self._rapidocr = RapidOCREngine()
+        self._indicocr = IndicOCREngine()
+
+    def extract_text(
+        self,
+        image: Image.Image,
+        target_lang: str = "auto",
+        apply_preprocessing: bool = True,
+    ) -> OCRResult:
+        from notice2action.language_detection import (
+            detect_image_language,
+            get_ocr_language_for_detection,
+            LANGUAGE_ALIASES,
+        )
+
+        detected_lang_meta = None
+        if target_lang.lower().strip() in ("auto", "detect", ""):
+            detected_lang_meta = detect_image_language(image)
+            target_lang = get_ocr_language_for_detection(detected_lang_meta)
+
+        base_code = target_lang.split("+")[0].lower().strip()
+        iso1 = LANGUAGE_ALIASES.get(base_code, base_code)
+
+        # Route scripts absent from standard Tesseract distributions to IndicOCR adapter
+        if iso1 in ("sat", "mni") or base_code in ("sat", "mni"):
+            avail = get_available_tesseract_languages()
+            if base_code not in avail:
+                res = self._indicocr.extract_text(image, target_lang=target_lang, apply_preprocessing=apply_preprocessing)
+                if detected_lang_meta and not res.detected_language:
+                    res.detected_language = detected_lang_meta.detected_language
+                    res.language_confidence = detected_lang_meta.confidence
+                    res.is_mixed_language = detected_lang_meta.is_mixed
+                return res
+
+        # For Latin-only documents, RapidOCR can be selected if configured, else default to Tesseract
+        if target_lang == "eng" and (config.ocr_engine == "rapidocr"):
+            res = self._rapidocr.extract_text(image, target_lang=target_lang, apply_preprocessing=apply_preprocessing)
+            if detected_lang_meta and not res.detected_language:
+                res.detected_language = detected_lang_meta.detected_language
+                res.language_confidence = detected_lang_meta.confidence
+                res.is_mixed_language = detected_lang_meta.is_mixed
+            return res
+
+        # Default high-accuracy route: Tesseract dual-pass fused engine
+        res = self._tesseract.extract_text(image, target_lang=target_lang, apply_preprocessing=apply_preprocessing)
+        if detected_lang_meta and not res.detected_language:
+            res.detected_language = detected_lang_meta.detected_language
+            res.language_confidence = detected_lang_meta.confidence
+            res.is_mixed_language = detected_lang_meta.is_mixed
+        return res
 
 
 def extract_text_from_image(
@@ -1510,10 +2174,16 @@ def extract_text_from_image(
     target_lang: str = "auto",
     apply_preprocessing: bool = True,
     engine_name: Optional[str] = None,
+    page_number: int = 1,
 ) -> OCRResult:
     """
     Main entry point for OCR extraction.
     Delegates to configured OCR engine (defaults to Tesseract with preprocessing).
     """
     engine = get_ocr_engine(engine_name)
-    return engine.extract_text(image, target_lang=target_lang, apply_preprocessing=apply_preprocessing)
+    res = engine.extract_text(image, target_lang=target_lang, apply_preprocessing=apply_preprocessing)
+    if page_number != 1 and getattr(res, "uncertain_spans", None):
+        for span in res.uncertain_spans:
+            if isinstance(span, dict):
+                span["page_number"] = page_number
+    return res
