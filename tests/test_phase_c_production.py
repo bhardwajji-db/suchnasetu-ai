@@ -272,8 +272,11 @@ def test_render_production_yaml_contract():
     assert "databases" in data and data["databases"][0]["postgresMajorVersion"] == "16"
     services = {s["name"]: s for s in data["services"]}
     assert "suchnasetu-api-prod" in services
-    assert "suchnasetu-ocr-worker-prod" in services
+    assert "suchnasetu-ocr-worker-prod" not in services
     assert "suchnasetu-frontend-prod" in services
+    req_txt = Path("requirements.txt").read_text(encoding="utf-8")
+    assert "psycopg[binary]" in req_txt
+    assert "psycopg_pool" in req_txt
     api_env = {e["key"]: e for e in services["suchnasetu-api-prod"]["envVars"]}
     assert api_env["SESSION_BACKEND"]["value"] == "database"
     assert api_env["AUTH_EMAIL_BACKEND"]["value"] == "smtp"

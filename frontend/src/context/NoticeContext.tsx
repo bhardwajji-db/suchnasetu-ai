@@ -17,7 +17,7 @@ import type {
   AccessibilityPreferences,
   UserProfile,
 } from '../types/api';
-import { apiClient, fetchAuthMe, logoutAccount } from '../services/apiClient';
+import { apiClient, fetchAuthMe, logoutAccount, setExternalAiConsent as syncApiExternalAiConsent } from '../services/apiClient';
 import { useTranslation } from '../i18n';
 
 export type AppTheme = 'light' | 'dark';
@@ -138,6 +138,12 @@ interface NoticeContextType {
   systemHealth: PreflightReport | null;
   unreadNotificationsCount: number;
   setUnreadNotificationsCount: React.Dispatch<React.SetStateAction<number>>;
+  externalAiConsent: boolean;
+  setExternalAiConsent: (consent: boolean) => void;
+  withdrawExternalAiConsent: () => void;
+  isExternalConsentModalOpen: boolean;
+  setIsExternalConsentModalOpen: (open: boolean) => void;
+  externalConsentReason: string | null;
   providers: LLMProviderStatus[];
   activeProvider: string;
   switchProvider: (providerId: string) => Promise<void>;
@@ -276,6 +282,31 @@ export const NoticeProvider: React.FC<{ children: React.ReactNode; initialTab?: 
   const [localizedChecklist, setLocalizedChecklist] = useState<ActionChecklist | null>(null);
 
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [externalAiConsent, setExternalAiConsentState] = useState<boolean>(false);
+  const [isExternalConsentModalOpen, setIsExternalConsentModalOpen] = useState<boolean>(false);
+  const [externalConsentReason, setExternalConsentReason] = useState<string | null>(null);
+
+  const setExternalAiConsent = useCallback((consent: boolean) => {
+    const clean = Boolean(consent);
+    setExternalAiConsentState(clean);
+    syncApiExternalAiConsent(clean);
+  }, []);
+
+  const withdrawExternalAiConsent = useCallback(() => {
+    setExternalAiConsentState(false);
+    syncApiExternalAiConsent(false);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handler = (e: Event) => {
+      const detail = (e as CustomEvent<string>).detail || null;
+      setExternalConsentReason(detail);
+      setIsExternalConsentModalOpen(true);
+    };
+    window.addEventListener('suchnasetu:external-ai-consent-required', handler);
+    return () => window.removeEventListener('suchnasetu:external-ai-consent-required', handler);
+  }, []);
   const [isTranslatingNotice, setIsTranslatingNotice] = useState<boolean>(false);
   const [noticeTranslationError, setNoticeTranslationError] = useState<string | null>(null);
 
@@ -1655,6 +1686,12 @@ export const NoticeProvider: React.FC<{ children: React.ReactNode; initialTab?: 
         toggleTheme,
         unreadNotificationsCount,
         setUnreadNotificationsCount,
+        externalAiConsent,
+        setExternalAiConsent,
+        withdrawExternalAiConsent,
+        isExternalConsentModalOpen,
+        setIsExternalConsentModalOpen,
+        externalConsentReason,
       }}
     >
       {children}

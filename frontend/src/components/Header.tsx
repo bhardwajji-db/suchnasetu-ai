@@ -46,6 +46,8 @@ export const Header: React.FC = () => {
     toggleTheme,
     unreadNotificationsCount,
     openAuthPage,
+    externalAiConsent,
+    withdrawExternalAiConsent,
   } = useNotice();
 
   const { setLanguage, t } = useTranslation();
@@ -163,11 +165,11 @@ export const Header: React.FC = () => {
 
   return (
 
-    <header className="sticky top-0 z-30 flex items-center justify-between gap-1 sm:gap-2 px-1.5 min-[380px]:px-2 sm:px-5 lg:px-6 py-2 sm:py-3 bg-white/95 dark:bg-[#111C2F]/95 backdrop-blur-sm border-b border-[#E1E7EE] dark:border-[#29384D] shadow-xs w-full min-w-0">
+    <header className="glass-panel sticky top-0 z-30 flex items-center justify-between gap-1 sm:gap-2 px-1.5 min-[380px]:px-2 sm:px-5 lg:px-6 py-2 sm:py-3 border-b shadow-xs w-full min-w-0">
 
       {/* Brand Identity & Navigation Toggle */}
 
-      <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 flex-1 relative z-10">
+      <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0 relative z-10">
 
         {/* Mobile Hamburger Drawer Toggle */}
 
@@ -176,6 +178,8 @@ export const Header: React.FC = () => {
           type="button"
 
           onClick={toggleMobileMenu}
+
+          aria-expanded={isMobileMenuOpen}
 
           className="md:hidden p-1.5 sm:p-2 rounded-xl text-[#12233D] hover:bg-[#E8F7F0] hover:text-[#08785D] border border-[#E1E7EE] transition cursor-pointer"
 
@@ -225,7 +229,7 @@ export const Header: React.FC = () => {
 
       {/* Center / Right Control Cluster */}
 
-      <div className="flex items-center gap-1 sm:gap-2 lg:gap-2.5 shrink-0">
+      <div className="flex items-center justify-end gap-1 sm:gap-2 lg:gap-2 min-w-0 flex-1">
 
         {/* System Health Badge */}
 
@@ -265,7 +269,7 @@ export const Header: React.FC = () => {
 
         {/* Local Privacy & Model Badge */}
 
-        <div className="hidden xl:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-[#526176] bg-[#F8FAFC] border border-[#E1E7EE]">
+        <div className="hidden 2xl:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-[#526176] bg-[#F8FAFC] border border-[#E1E7EE]">
 
           <Cpu className="w-3.5 h-3.5 text-[#08785D]" />
 
@@ -345,9 +349,22 @@ export const Header: React.FC = () => {
           )}
         </button>
 
+        {/* External AI Consent Withdrawal Pill */}
+        {externalAiConsent && (
+          <button
+            type="button"
+            onClick={withdrawExternalAiConsent}
+            className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-amber-900 bg-amber-100 border border-amber-300 hover:bg-amber-200 transition cursor-pointer"
+            title="Click to withdraw external AI data-sharing consent"
+            aria-label="Withdraw external AI consent"
+          >
+            <span>External AI On · Revoke</span>
+          </button>
+        )}
+
         {/* Single Unified Language Selector */}
-        <div className="flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-2 py-1 sm:py-1.5 rounded-lg bg-[#F8FAFC] border border-[#E1E7EE]">
-          <Globe className="hidden min-[380px]:block w-3.5 h-3.5 text-[#08785D] shrink-0" />
+        <div className="flex items-center gap-1 sm:gap-1.5 px-1 sm:px-2 py-1 sm:py-1.5 rounded-lg bg-[#F8FAFC] border border-[#E1E7EE]">
+          <Globe className="hidden sm:block w-3.5 h-3.5 text-[#08785D] shrink-0" />
           <select
             value={selectedLang}
             onChange={(e) => {
@@ -357,7 +374,7 @@ export const Header: React.FC = () => {
             }}
             aria-label="Select Website Language"
             title="Select Website Language"
-            className="bg-transparent text-[#12233D] text-[11px] sm:text-xs font-bold outline-hidden cursor-pointer max-w-[46px] min-[380px]:max-w-[54px] sm:max-w-[120px] lg:max-w-[140px] xl:max-w-none truncate"
+            className="bg-transparent text-[#12233D] text-[11px] sm:text-xs font-bold outline-hidden cursor-pointer max-w-[46px] sm:max-w-[120px] lg:max-w-[140px] xl:max-w-none truncate"
           >
             {LANGUAGE_CODES.map((code) => (
               <option key={code} value={code} className="bg-white text-[#12233D]">
@@ -484,7 +501,7 @@ export const Header: React.FC = () => {
             >
               <User className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">Sign In</span>
-              <span className="sm:hidden">Login</span>
+              <span className="hidden min-[410px]:inline sm:hidden">Login</span>
             </button>
           )}
         </div>

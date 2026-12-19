@@ -84,33 +84,7 @@ services:
         sync: false
 
   # ----------------------------------------------------------------------------
-  # 2. Dedicated OCR Background Worker (Consumes durable ocr_jobs table)
-  # ----------------------------------------------------------------------------
-  - type: worker
-    name: suchnasetu-ocr-worker-prod
-    plan: standard
-    runtime: docker
-    dockerfilePath: ./Dockerfile
-    envVars:
-      - key: APP_ENV
-        value: production
-      - key: DATABASE_URL
-        fromDatabase:
-          name: suchnasetu-postgres
-          property: connectionString
-      - key: OCR_MAX_CONCURRENT_JOBS
-        value: "2"
-      - key: R2_BUCKET_NAME
-        sync: false
-      - key: R2_ACCOUNT_ID
-        sync: false
-      - key: R2_ACCESS_KEY_ID
-        sync: false
-      - key: R2_SECRET_ACCESS_KEY
-        sync: false
-
-  # ----------------------------------------------------------------------------
-  # 3. Frontend Static Site (CDN-served React 19 + Vite build)
+  # 2. Frontend Static Site (CDN-served React 19 + Vite build)
   # ----------------------------------------------------------------------------
   - type: web
     name: suchnasetu-frontend-prod

@@ -67,17 +67,60 @@ export class APIError extends Error {
   }
 }
 
+const _EXTERNAL_AI_PATHS = [
+  '/api/analyze',
+  '/api/translate-notice',
+  '/api/followup',
+  '/api/revisions/compare',
+  '/api/eligibility/extract-criteria',
+  '/api/eligibility/evaluate',
+  '/api/impact/evaluate',
+  '/api/actions/generate',
+];
+
+let _externalAiConsent = false;
+
+export function setExternalAiConsent(consent: boolean): void {
+  _externalAiConsent = Boolean(consent);
+}
+
+export function getExternalAiConsent(): boolean {
+  return _externalAiConsent;
+}
+
+function _withExternalAiConsent(input: RequestInfo | URL, init?: RequestInit): RequestInit | undefined {
+  if (!init || (init.method || 'GET').toUpperCase() !== 'POST' || typeof init.body !== 'string') {
+    return init;
+  }
+  const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+  const isExternalAiEndpoint = _EXTERNAL_AI_PATHS.some((p) => urlStr.endsWith(p));
+  if (!isExternalAiEndpoint) {
+    return init;
+  }
+  try {
+    const parsed = JSON.parse(init.body);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.external_ai_consent === undefined) {
+      parsed.external_ai_consent = _externalAiConsent;
+      return { ...init, body: JSON.stringify(parsed) };
+    }
+  } catch {
+    // Preserve original non-JSON body untouched
+  }
+  return init;
+}
+
 export async function apiFetch(
   input: RequestInfo | URL,
   init?: RequestInit,
   timeoutMs: number = 60000
 ): Promise<Response> {
+  const effectiveInit = _withExternalAiConsent(input, init);
   const defaultInit: RequestInit = {
     credentials: 'include',
   };
 
   let timeoutId: any = null;
-  let signal = init?.signal;
+  let signal = effectiveInit?.signal;
   if (!signal && timeoutMs > 0 && typeof AbortController !== 'undefined') {
     const controller = new AbortController();
     signal = controller.signal;
@@ -87,7 +130,7 @@ export async function apiFetch(
   }
 
   try {
-    const res = await fetch(input, { ...defaultInit, ...init, signal });
+    const res = await fetch(input, { ...defaultInit, ...effectiveInit, signal });
     return res;
   } catch (error: any) {
     if (error?.name === 'AbortError') {
@@ -148,6 +191,13 @@ export async function handleResponse<T>(res: Response): Promise<T> {
       } else if (res.status === 404) {
         errMessage = 'Not Found (404): The requested API route could not be found.';
       }
+    }
+    if (
+      res.status === 403 &&
+      typeof window !== 'undefined' &&
+      (errMessage.includes('external AI provider') || errMessage.includes('external_ai_consent'))
+    ) {
+      window.dispatchEvent(new CustomEvent('suchnasetu:external-ai-consent-required', { detail: errMessage }));
     }
     throw new APIError(errMessage, res.status, errData);
   }

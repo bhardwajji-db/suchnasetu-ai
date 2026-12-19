@@ -435,11 +435,183 @@ All **`33` FAILED + `6` ERROR (`39` total)** classified individually from live G
   - `task-8265` + re-run after duplicate `close()` fix: **`74/74 passed`** (`test_storage_backend.py` `8/8`, `test_migrate_sqlite_to_postgres.py` `6/6`, `test_storage_db.py` `7/7`, `test_auth.py` `23/23`, `test_security_closure.py` `11/11`, `test_phase_a_staging.py` `19/19`).
 - **Known Limitation:** Live PostgreSQL 16 CI job `test-postgres` is configured & YAML-validated, **not yet executed on a GitHub Actions runner** (no Git commit/push authorized).
 
+### Live PostgreSQL 16 CI Verification — 4/4 Jobs GREEN (2026-12-16 — Draft PR #2)
+- **Branch:** `release/staging-phase-a` · **Head Commit:** `db93582` · **PR:** **#2** (`https://github.com/bhardwajji-db/suchnasetu-ai/pull/2`, **DRAFT**, not merged, not deployed).
+- **Commits Pushed:**
+  - `a0b0b13` — `feat(storage): add dual SQLite/PostgreSQL foundation, migration tool, and Postgres 16 CI job`
+  - `7acf6ea` — `fix(ci): set PYTHONPATH for scripts import and verify live PG16 schema init`
+  - `1912b50` — `fix(postgres): use bool bindings, portable upsert, and borrow-per-tx pooling`
+  - `b1db539` — `fix(postgres): use TRUE/False booleans in auth/checklist writes and guard fetchall`
+  - `db93582` — `test(auth): use portable TRUE/FALSE booleans for PostgreSQL compatibility`
+- **GitHub Actions Run `49630405815` (`EXIT=0`, ALL 4 JOBS GREEN):**
+  - **`PostgreSQL 16 Integration Tests` (`test-postgres`):** **`PASS`** (`55s`) — `PG16_TABLES_INITIALIZED: 20`, `PG16_POOL_LIFECYCLE_OK=True`, **`46 passed, 2 skipped, 6 warnings in 7.27s`**
+  - **`Backend Tests & Linting` (`test-backend`):** **`PASS`** (`1m54s`) — **`551 passed, 15 skipped, 30 deselected, 20 warnings in 77.85s (0:01:17)`** *(SQLite remains unchanged default)*
+  - **`Frontend Build & Tests` (`test-frontend`):** **`PASS`** (`39s`)
+  - **`Docker Image Build Verification` (`docker-build`):** **`PASS`** (`1m13s`, no push)
+
+### Tasks C4–C7 — Production Core Modules & Blueprint (2026-12-16 — VERIFIED OFFLINE)
+- **Task C4 (`src/notice2action/storage/durable_state.py`) — `VERIFIED OFFLINE`:**
+  - `DurableOCRJobQueue` (`ocr_jobs` table): `pending` / `running` / `completed` / `failed` / `retryable` states, idempotency key support, atomic job claim (`FOR UPDATE SKIP LOCKED` on Postgres, lock-guarded conditional `UPDATE` on SQLite), `recover_abandoned_jobs()`, owner-checked `get_job_for_owner()`, TTL `cleanup_expired_jobs()`.
+  - `DurableSessionStore` (`analysis_sessions` table): multi-worker-safe DB-backed sessions with expiry cleanup & owner isolation (dual SQLite/PostgreSQL DDL).
+- **Task C5 (`src/notice2action/storage/r2_reconciler.py`) — `VERIFIED OFFLINE`:**
+  - `R2Reconciler` (`r2_sync_records` table): SHA-256 pre-upload verification, bounded exponential backoff retries, `reconcile_pending()` recovery loop, never deletes valid local originals.
+- **Task C6 (`src/notice2action/auth/production_config.py`) — `VERIFIED OFFLINE`:**
+  - `get_strict_production_cors_origins()` strips loopback hosts in production; `validate_production_readiness_config()` rejects weak secrets, insecure cookies, loopback `AUTH_PUBLIC_APP_URL`, and unapproved `console` email backend in production; `redact_sensitive_context()` masks passwords/tokens/API keys/credentials.
+- **Task C7 (`src/notice2action/llm/provider_guard.py` + `render.production.yaml`) — `VERIFIED OFFLINE`:**
+  - `assert_external_ai_consent()`, non-secret `check_provider_readiness()`, `call_with_bounded_retry()` (never retries `PermissionError`), and multi-service `render.production.yaml` template (managed Postgres 16 + always-on API + dedicated OCR worker + CDN static frontend).
+- **Verification Evidence (`EXIT=0`):**
+  - `tests/test_phase_c_production.py` (**`8/8`**) + `test_storage_backend.py` (**`8/8`**) + `test_migrate_sqlite_to_postgres.py` (**`6/6`**) + `test_storage_db.py` (**`7/7`**) + `test_auth.py` (**`23/23`**) + `test_security_closure.py` (**`11/11`**) + `test_phase_a_staging.py` (**`19/19`**) → **`82 passed, 6 warnings in 13.16s`**.
+- **Protected Actions Still Requiring Explicit User Approval:**
+  1. Push/commit C4–C7 + Phase D to branch/PR (optional CI run).
+  2. Provision cloud resources (managed PostgreSQL 16, private R2 bucket, always-on Render API + OCR worker, transactional SMTP, SLA AI inference key).
+  3. Rehearse & execute real SQLite → PostgreSQL data migration (`scripts/migrate_sqlite_to_postgres.py`).
+  4. Domain/trademark/legal registration & production launch/merge approval.
+
+### Phase D — Production Module Integration (`2026-12-17` — `VERIFIED OFFLINE`)
+- **Task D1 (`src/notice2action/api/server.py` — Durable OCR Job Integration):**
+  - Wired `DurableOCRJobQueue` into `POST /api/ocr/jobs` (with `Idempotency-Key` header support), `GET /api/ocr/jobs/{job_id}` (DB fallback when `_OCR_JOBS` cache misses after restart, preserving `"done"`/`"failed"` status mapping and `403` cross-user isolation), and `lifespan()` startup recovery (`recover_abandoned_jobs()`, `cleanup_expired_jobs()`).
+- **Task D2 (`src/notice2action/services/session_store.py` & `src/notice2action/storage/db.py` — Durable Session & R2 Reconciler Integration):**
+  - Added `SESSION_BACKEND=database` delegation to `DurableSessionStore` in `SessionStore` while keeping `.sessions/*.json` as the unchanged local dev default.
+  - Wired `R2Reconciler` into `DatabaseManager._sync_file_to_remote()` (recording durable `r2_sync_records` state with `max_attempts=1` on the synchronous path) and `lifespan()` startup `reconcile_pending(limit=20)` when R2 is configured.
+- **Task D3 (`src/notice2action/config.py`, `src/notice2action/auth/production_config.py`, `src/notice2action/api/server.py` — Startup Config & AI Provider Guard):**
+  - Wired `get_strict_production_cors_origins()` into `AppConfig.get_cors_origins()` when `app_env == "production"` and hardened it to strip wildcard `"*"` alongside loopback hosts.
+  - Replaced inline consent check in `_require_external_ai_consent()` with `provider_guard.assert_external_ai_consent()` and added `validate_production_readiness_config()` startup audit logging in `lifespan()`.
+- **Regression & Parity Verification (`EXIT=0`):**
+  - `tests/test_phase_d_integration.py` (**`4/4`**) + `test_phase_c_production.py` (**`8/8`**) + `test_phase_a_staging.py` (**`19/19`**) + `test_storage_backend.py` (**`8/8`**, updated to allow optional Phase C4/D runtime tables while strictly asserting all 20 core tables) + `test_migrate_sqlite_to_postgres.py` (**`6/6`**) + `test_storage_db.py` (**`7/7`**) + `test_auth.py` (**`23/23`**) + `test_security_closure.py` (**`11/11`**) + `test_deployment_free_tier.py` (**`11/11`**) + `test_local_image_upload_csrf.py` (**`9/9`**) → **`106 passed, 6 warnings in 50.02s`**.
+
+---
+
+## 7. COMPLETE TEST BASELINE & STITCH 3D FRONTEND INTEGRATION PLAN (`2026-12-17`)
+
+### 7.1 Actual Project Status
+- **Git Branch / PR:** `release/staging-phase-a` (HEAD `db93582`), draft PR #2 (`https://github.com/bhardwajji-db/suchnasetu-ai/pull/2`) targeting `main`.
+- **Completed & Verified Phases:**
+  - **Phase A (Staging Hardening):** Complete; 4/4 GitHub Actions jobs green at `db93582` (`test-postgres`, `test-backend`, `docker-build`, `test-frontend`).
+  - **Phase C (C1–C7 Production Foundation):** Complete; C1–C3 verified on live PostgreSQL 16 CI (`46 passed, 2 skipped`), C4–C7 verified offline.
+  - **Phase D (D1–D3 Integration):** Complete & verified offline (`DurableOCRJobQueue`, `DurableSessionStore` via `SESSION_BACKEND=database`, `R2Reconciler`, `get_strict_production_cors_origins()`, `assert_external_ai_consent()`, `validate_production_readiness_config()`).
+- **Pending / Uncommitted Locally:** C4–C7, Phase D integration, `test_ncl_end_to_end_analysis.py` marker fix, and documentation/benchmark artifacts remain uncommitted locally on `release/staging-phase-a`. No production migration, cloud provisioning, PR merge, or deployment has been executed.
+
+### 7.2 Baseline Test Commands & Results
+1. **Complete Offline Backend Suite (Pre-fix full sweep):**
+   - Command: `$env:PYTHONPATH="src"; .\.venv\Scripts\python.exe -m pytest tests/ -m "not live" --ignore=tests/test_scenario14_playwright.py --ignore=tests/test_single_language_selector_and_ui_refinement.py --ignore=tests/test_theme_playwright.py --ignore=tests/test_playwright_react_frontend.py --ignore=tests/test_playwright_interactive_inventory.py --ignore=tests/test_master_e2e_acceptance.py --ignore=tests/test_live_lan_and_mobile_workflow.py --ignore=tests/test_output_language_end_to_end.py --tb=short -q`
+   - Result: `595 passed, 1 failed, 7 skipped, 5 deselected, 20 warnings in 444.08s (0:07:24)` (`EXIT=1`).
+   - Only failure: `tests/test_ncl_end_to_end_analysis.py::test_ncl_notice_analysis_api_pipeline` (`HTTP 503`, local Ollama offline at `127.0.0.1:11434`).
+2. **Targeted Post-Fix Verification (`DEF-BASELINE-001`):**
+   - Command: `$env:PYTHONPATH="src"; .\.venv\Scripts\python.exe -m pytest tests/test_ncl_end_to_end_analysis.py -m "not live" --tb=short -q`
+   - Result: **`2 passed, 1 deselected in 3.02s`** (`EXIT=0`).
+3. **Core Production/Security/Storage/Phase A–D Suite (after final code edits):**
+   - Command: `$env:PYTHONPATH="src"; .\.venv\Scripts\python.exe -m pytest tests/test_phase_d_integration.py tests/test_phase_c_production.py tests/test_phase_a_staging.py tests/test_storage_backend.py tests/test_migrate_sqlite_to_postgres.py tests/test_storage_db.py tests/test_auth.py tests/test_security_closure.py tests/test_deployment_free_tier.py tests/test_local_image_upload_csrf.py --tb=short -q`
+   - Result: **`106 passed, 6 warnings in 50.02s`** (`EXIT=0`).
+4. **Frontend Checks (`frontend/`):**
+   - `npm run lint` (`oxlint`): **`0 warnings, 0 errors`** (`92 files`).
+   - `npm run test` (`vitest run`): **`27 passed` test files, `100 passed` tests** (`32.72s`).
+   - `npm run build` (`tsc -b && vite build`): **`PASS`** (`1982 modules transformed`, built in `1.73s`).
+5. **Untested / Blocked Locally:**
+   - **Local Ollama / Gemma 4 live inference:** `127.0.0.1:11434` timed out (5 `@pytest.mark.live` tests deselected + 1 `test_ncl_notice_analysis_api_pipeline` newly marked `@pytest.mark.live`).
+   - **Live PostgreSQL 16 local run:** No local Postgres server; last verified in GitHub Actions run `49630405815` (`46 passed, 2 skipped`) prior to local C4–C7/Phase D edits.
+   - **Playwright Browser E2E (8 ignored files):** Not executed in this baseline pass (requires live Vite + FastAPI servers).
+
+### 7.3 Confirmed Defects & Remediation
+- **`DEF-BASELINE-001` (Low / Test Classification):**
+  - *Reproduction:* Run `pytest tests/test_ncl_end_to_end_analysis.py -m "not live"` with Ollama stopped.
+  - *Root Cause:* `test_ncl_notice_analysis_api_pipeline()` calls live `/api/analyze` without LLM mocking and lacked `@pytest.mark.live` (causing `ci.yml` to manually `--deselect` it).
+  - *Fix:* Added `@pytest.mark.live` to `test_ncl_notice_analysis_api_pipeline()` in `tests/test_ncl_end_to_end_analysis.py` without altering any assertion.
+  - *Verification:* `2 passed, 1 deselected in 3.02s` (`EXIT=0`).
+
+### 7.4 Remaining Test Coverage Gaps
+1. **Live PG16 CI for C4–C7 + Phase D:** `ocr_jobs`, `analysis_sessions`, `r2_sync_records` DDL & runtime queries have not yet run against live PostgreSQL 16 in CI.
+2. **Live Gemma 4 Grounding & Accuracy:** Real notice end-to-end LLM extraction/grounding (`test_ncl_notice_analysis_api_pipeline` + 5 live tests) blocked until local Ollama or SLA cloud inference is running.
+3. **Playwright E2E against Phase D:** Full browser workflow + 8-viewport responsive matrix needs a fresh run after frontend integration.
+4. **Real R2 + SMTP Staging Smoke Test:** End-to-end presigned/S3 upload/restore and transactional verification emails require provisioned staging credentials.
+
+### 7.5 Stitch 3D Frontend Design Audit (`stitch_suchnasetu_3d_dashboard_redesign.zip` -> `code.html`, 1,138 lines)
+- **Strengths:** Cohesive midnight-navy/teal/emerald glassmorphic palette (`glass-panel`, `glass-card-3d`, `nav-active-glow`), clear visual hierarchy (Hero 3D stage -> 4 metric cards -> Deadlines + Notification Center + Recent Notices), built-in `@media (prefers-reduced-motion: reduce)` CSS & WebGL pause + `document.hidden` pause + DPR cap (`1.5`) + mobile stream reduction (`18` vs `30`).
+- **Critical Issues to Fix Before Integration:**
+  1. **External Runtime CDNs (Privacy/Offline Risk):** Loads `cdn.tailwindcss.com`, Google Fonts (`Inter` + `Material Symbols Outlined`), `cdn.jsdelivr.net/npm/three@0.160.0`, and two `lh3.googleusercontent.com/aida/...` illustration URLs. Must be replaced with existing `@tailwindcss/vite`, `lucide-react` (or local SVG/fonts), local asset files in `frontend/src/assets/`, and optional locally bundled `three` (lazy-loaded).
+  2. **1.4 MB Inline Base64 PNG:** Line 726 embeds a ~1.4 MB `data:image/png;base64,...` image inside `RECENT NOTICES`; must be extracted/optimized or replaced with lightweight SVG/local asset.
+  3. **Theme Coverage Gap:** Hardcodes dark-mode glass colors (`#071426`/`#10233F`), whereas existing app supports **light**, **dark**, **warm**, and **high-contrast** modes (`ApplicationLayout.tsx` + `SettingsView.tsx`).
+  4. **Layout & Navigation Gaps:** Uses `min-h-[1024px]` instead of `min-h-screen`; omits `MobileBottomNav` on mobile; sidebar links are static `#anchors`; deadline tabs lack arrow-key roving `tabindex`; mobile drawer lacks `aria-expanded`, `Escape` close, and focus return.
+  5. **Fabricated/Static Controls:** Hardcodes `0` metrics, `1` unread notification, `"Ready · gemma4:latest"`, `"Guest Citizen"`, 3-language dropdown (existing app supports 11 languages), and non-functional `"View Original Notice"`, `"Login"`, `"Refresh"`, and `"Competition Demo"` buttons.
+
+### 7.6 Existing Feature-to-New-Screen Mapping
+| Stitch Region | Existing Component / Route | Real Data & API Backing |
+|---|---|---|
+| Sidebar (`WORKSPACE`, `INTELLIGENCE`, `LIBRARY`, `PREFERENCES`, Sample Notices) | `Sidebar.tsx` + `MobileBottomNav.tsx` | `activeTab` (`0..11`), `apiClient.getDemoLibrary()` count, `loadSampleFixture()` |
+| Top Glass Header (Status, View Original, Privacy badge, Provider, Bell, 11-Lang, Theme, Auth) | `Header.tsx` + `OriginalNoticeViewerModal.tsx` | `systemHealth`, `activeProvider`, `unreadNotificationsCount`, `I18nContext` (11 langs), `theme`, `currentUser` / `AuthPageView` (`99`) |
+| Cinematic 3D Backdrop (`#cinematic-bg-root`) | New `CinematicBackdrop.tsx` | Gated by `!accessibilityPrefs.reducedMotion && !accessibilityPrefs.highContrast` + WebGL fallback |
+| Hero Glass Panel + 3D Stage | `DashboardView.tsx` (Hero) + `CivicWelcomeIllustration.tsx` | `systemHealth`, `currentUser`, `setActiveTab(1)`, `loadSampleFixture('demo_scholarship')`, `fetchDashboardData()` |
+| 4 Metric Cards | `DashboardView.tsx` (KPIs) | Real counts from `getSavedNotices()`, `getWeeklyTasks()`, `getNotifications()` |
+| Upcoming Deadlines + Tabs | `DashboardView.tsx` (Deadlines) | `getWeeklyTasks()` + `deadlineFilter` (`all` / `due_this_week` / `tentative`) |
+| Notification Center & Recent Notices | `DashboardView.tsx` (Right Rail) | `getNotifications()`, `markNotificationRead()`, `getSavedNotices()` / `getActivities()` |
+| Views `1..11` & Modals | `IngestionView`, `GroundedFactsView`, `SummaryActionsView`, `RevisionLedgerView`, `EligibilityEngineView`, `FollowUpQAView`, `PersonalizedActionNavigatorView`, `CrossNoticeTimelineView`, `NoticeHistoryView`, `SettingsView`, `DemoLibraryView`, `EvidenceInspectorDrawer`, `VoiceGuidanceBar` | Preserved 100% intact; inherit updated glass/surface CSS tokens |
+
+### 7.7 Proposed React Integration Architecture (Phased, Non-Breaking)
+- **Step F1 — Design Tokens & Theme Foundation (`index.css`, `ApplicationLayout.tsx`):** Define CSS variables for glass surfaces, borders, and shadows across `dark`, `light`, `warm`, and `high-contrast` themes; remove external CDN assumptions.
+- **Step F2 — Lazy `CinematicBackdrop.tsx`:** Implement CSS volumetric layers + optional lazy-loaded local `three` WebGL canvas, strictly respecting `prefers-reduced-motion`, `accessibilityPrefs.reducedMotion`, `highContrast`, `document.hidden`, and WebGL fallback.
+- **Step F3 — Shell Upgrade (`Header.tsx`, `Sidebar.tsx`, `MobileBottomNav.tsx`):** Apply Stitch glassmorphic styling, drawer `Escape`/`aria-expanded` accessibility, and preserve all 11 languages, auth, provider selector, and notifications.
+- **Step F4 — `DashboardView.tsx` Upgrade:** Port Stitch hero, 4 metric cards, deadline radar, notification center, and recent notices backed 100% by `NoticeContext` + `apiClient.ts` with loading, empty, error, and retry states and local assets (no external image URLs or 1.4 MB base64).
+- **Step F5 — Secondary Views & Modals Polish + Verification:** Align card/panel surfaces on views `1..11` without changing API contracts or breaking existing Vitest/Playwright tests; run `oxlint`, `vitest`, `tsc -b`, `vite build`, and 8-viewport responsive Playwright audit.
+
+### 7.8 Risks, Dependencies & Next Approval Required
+- **Risks:** Three.js bundle size (~150–170 kB gzipped if bundled) and GPU load on low-end mobile -> mitigate via `React.lazy` dynamic import + `prefers-reduced-motion` / low-power toggle + CSS-only fallback.
+- **Next Recommended Batch (Requires Approval):**
+  1. **Approve Frontend Integration Batch F1–F4** (design tokens, `CinematicBackdrop.tsx`, shell & `DashboardView.tsx` integration using real APIs + local assets), OR
+  2. **Approve Git Push of C4–C7 + Phase D** to `release/staging-phase-a` for full GitHub Actions + live PostgreSQL 16 CI verification first.
+
+---
+
+## 8. PRODUCTION LAUNCH READINESS AUDIT & MVP ROADMAP (`2026-12-19`)
+
+### 8.1 Production Readiness Scorecard
+| Area | Status | Verified Evidence | Key Gap / Risk |
+|---|---|---|---|
+| **A. Backend & API** | **STRONG (Local/CI)** | `564` headless CI + `108` security/storage/OCR/AI tests green (`d1c844c`); auth, CSRF, signed guest cookies, rate limiting (`429`), and `/healthz` verified. | `frontend/src/` never sends `external_ai_consent`, which breaks production OpenRouter calls (`403`) when `ALLOW_EXTERNAL_AI_CONSENT_REQUIRED=true`. |
+| **B. Database & Storage** | **STRONG (PG16 CI)** | `PG16_TABLES_INITIALIZED: 20`, `59 passed` on live PG16, `PG16_DURABLE_C4_C5_PHASE_D_OK=True`, `migrate_sqlite_to_postgres.py` verified. | `requirements.txt` lacks `psycopg[binary]` / `psycopg_pool`; real SQLite->PG16 migration & live R2 bucket not yet executed. |
+| **C. AI & OCR** | **CONDITIONALLY READY** | Live `gemma4:latest` (`6/6` + `8/8` multilingual), `82.61%` statutory field accuracy (`DOC-01..05`), `6.15%` EN / `11.19%` HI CER, prompt-injection & grounding verified. | Cloud deployment cannot reach local Ollama (`OLLAMA_BASE_URL=http://ollama:11434`); requires OpenRouter/SLA key + frontend consent UX. Real-scan ground truth missing for `bn/gu/mr/pa/te/ur/as/ml/ne/or/sa/sd`. |
+| **D. Frontend (F1–F4)** | **MVP READY (With 2 Polish Items)** | `oxlint` `0/0`, `vitest` `28/103`, `vite build` `769ms`, Playwright E2E `31/31` + 4-viewport screenshots verified. | `390px` header `PS02` vs Bell touch; `768px` deadline pill wrap; secondary views `1..11` on flat cards (`F5`). |
+| **E. Testing** | **HIGH CONFIDENCE** | CI `4/4` jobs green (`49884349187`); `test_synthetic_demo_suite.py` cookie-jar fixed (`2/2` rerun). | Live cloud R2 & live transactional SMTP not yet smoke-tested against real provisioned services. |
+| **F. Deployment & Ops** | **BLOCKED (Pre-Provisioning)** | `Dockerfile` builds cleanly (`58s` CI); `render.production.yaml` template exists. | `suchnasetu-ocr-worker-prod` lacks `dockerCommand`/storage-backed polling; no production secrets, DNS, or monitoring alerts provisioned yet. |
+
+### 8.2 Prioritized Blocker List (P0–P3)
+- **`P0-1` (`requirements.txt` Missing PostgreSQL Driver):** `Dockerfile:69` runs `pip install -r requirements.txt`, which omits `psycopg[binary]>=3.2` and `psycopg_pool>=3.2` (currently only in `pyproject.toml`). **Container crashes on PG16 without this.**
+- **`P0-2` (Frontend External AI Consent Gap):** `render.production.yaml:40-42` sets `LLM_PROVIDER=openrouter` + `ALLOW_EXTERNAL_AI_CONSENT_REQUIRED=true`, returning `HTTP 403` unless `external_ai_consent: true` is sent; `frontend/src/` currently has **0** references to `external_ai_consent`.
+- **`P0-3` (`render.production.yaml` OCR Worker Mismatch):** `suchnasetu-ocr-worker-prod` uses `./Dockerfile` (`CMD uvicorn`) with no worker command, while `POST /api/ocr/jobs` runs in-process threads. **Fastest safe MVP fix:** drop the separate worker service in `render.production.yaml` for MVP (run bounded `OCR_MAX_CONCURRENT_JOBS=1` in-process on `suchnasetu-api-prod`) and defer multi-worker polling to post-MVP.
+- **`P0-4` (Cloud Provisioning & Secrets):** Provision Render PostgreSQL 16, Render Web + Static sites, private Cloudflare R2 bucket, transactional SMTP (`smtp`), `OPENROUTER_API_KEY`, `AUTH_SECRET_KEY`, `CORS_ALLOWED_ORIGINS`, `AUTH_PUBLIC_APP_URL`, and execute `migrate_sqlite_to_postgres.py`.
+- **`P1-1` (`F5` Responsive & Surface Polish):** Compact `390px` header language trigger (`Header.tsx`), add `whitespace-nowrap` to `768px` deadline pills (`DashboardView.tsx`), align secondary views `1..11` surfaces.
+- **`P1-2` (CI & Staging Smoke Tests):** Commit/push `F1–F4` + `P0-1..P0-3` fixes, verify CI `4/4` green, and run live staging smoke tests (signup/verify email, upload/R2 restore, consent-gated OpenRouter analysis).
+- **`P2-1` (Multi-Worker OCR Queue & Real-Scan Dataset Expansion):** Add standalone `ocr_worker.py` polling `storage_key` from R2 and expand verified ground-truth scans beyond `en`/`hi`/`ta`.
+- **`P3-1` (Vitest `act(...)` Cleanup & Observability):** Wrap async `NoticeProvider` test updates cleanly and add Sentry/structured uptime alerting.
+
+### 8.3 MVP Feature Classification (Keep / Fix / Simplify / Postpone)
+- **KEEP:** Auth (signup/login/email verify/reset + signed guest isolation), Upload + Tesseract/RapidOCR (`en`, `hi`, `ta`, etc.), Grounded Facts & Evidence Inspector, Summary & Checklist, Revision Ledger, Eligibility Check, Follow-Up Q&A, Notice History, Demo Library, 11-language UI + 4-theme accessibility (`F1–F4`).
+- **FIX (Pre-Launch):** `P0-1` (`requirements.txt` `psycopg`), `P0-2` (frontend `external_ai_consent` opt-in modal/toggle), `P0-3` (single-service MVP `render.production.yaml`), `P1-1` (`390px` & `768px` polish).
+- **SIMPLIFY:** Single `suchnasetu-api-prod` Docker web service (`SESSION_BACKEND=database`, `OCR_MAX_CONCURRENT_JOBS=1`) + `suchnasetu-postgres` + `suchnasetu-frontend-prod` static CDN + R2 + SMTP.
+- **POSTPONE (Post-MVP):** Separate `suchnasetu-ocr-worker-prod` container (`P2-1`), 22-language real-scan ground-truth expansion (`P2-1`), and non-essential UI animations/analytics (`P3-1`).
+
+### 8.4 Ordered Remediation Roadmap & Go/No-Go Criteria
+1. **`MVP-1` (`~30 min`) — Backend/Docker Dependency Fix (`P0-1`, `P0-3`):** Add `psycopg[binary]>=3.2` and `psycopg_pool>=3.2` to `requirements.txt`; simplify `render.production.yaml` for single-API MVP (remove unimplemented worker service). *Acceptance:* `docker build` & PG16 `DatabaseManager` import check pass.
+2. **`MVP-2` (`~1.5 hrs`) — Frontend External AI Consent UX (`P0-2`):** Add explicit privacy consent state/modal in `NoticeContext` + `apiClient` when backend requires external AI consent (sending `external_ai_consent: true` only after user approval, failing closed otherwise). *Acceptance:* Vitest unit tests verify 403 block without consent and 200 pass with consent.
+3. **`MVP-3` (`~1 hr`) — `F5` Mobile/Tablet Polish & Secondary Views (`P1-1`):** Fix `390px` header spacing & `768px` pill wrapping; align secondary views `1..11`. *Acceptance:* `oxlint` `0/0`, `vitest` 100% pass, `vite build` pass, Playwright `390px`/`768px`/`1366px` zero overlap.
+4. **`MVP-4` (`~30 min`) — Branch Commit & Full CI Verification (`P1-2`):** Commit reviewed changes to `release/staging-phase-a`, verify `4/4` CI jobs green on PR #2.
+5. **`MVP-5` (`~1–2 hrs`, User Provisioning Required) — Staging Provisioning, Migration & Smoke Tests (`P0-4`):** Provision Render PG16 + R2 + SMTP + OpenRouter, run `migrate_sqlite_to_postgres.py --dry-run` then `--verify-only` after load, execute end-to-end staging smoke tests.
+- **Explicit Deployment Go/No-Go Criteria:** **GO** only when: (1) `MVP-1..4` pass CI `4/4` green, (2) `validate_production_readiness_config()` returns `ok=True` in staging, (3) real signup/email-verify, upload/R2-restore, and consent-gated AI analysis pass on staging HTTPS, and (4) `data/suchnasetu.db` backup + PG16 parity (`--verify-only`) pass with zero row/SHA-256 mismatch.
+
 ---
 
 ## 6. CURRENT SESSION HANDOFF
 
-- **Last Completed Action (2026-12-16 — Task C3 Implemented & Verified Offline):**
-  - Dual-backend `DatabaseManager` integration complete; `74/74` tests green (`EXIT=0`); duplicate `close()` shadowing bug fixed in `db.py`.
-  - Zero real migrations, zero Git/cloud/deploy actions.
-- **Exact Next Implementation Task Requiring Approval:** Either **(A) Task C4 — Durable `ocr_jobs` table/worker & DB-backed `SessionStore`**, **(B) Task C6 — Transactional SMTP email & production CORS/URL hardening**, or **(C) commit/push C1–C3 to `release/staging-phase-a` to run live PostgreSQL 16 CI (`test-postgres`)**.
+- **Last Completed Action (`2026-12-19` — Production Readiness Completion `SS-PROD-001..009` Verified Locally):**
+  - **`SS-PROD-001` (`requirements.txt`):** Added `psycopg[binary]>=3.2` and `psycopg_pool>=3.2` for Docker/PG16 parity (verified in `test_phase_c_production.py::test_render_production_yaml_contract`).
+  - **`SS-PROD-002` & `SS-PROD-004` (`apiClient.ts`, `NoticeContext.tsx`, `ExternalAiConsentModal.tsx`, `ApplicationLayout.tsx`, `Header.tsx`):** Implemented unchecked-by-default, explicit opt-in & 1-click withdrawable external AI consent (`external_ai_consent` sent on all 8 LLM endpoints, HTTP `403` triggers consent dialog, local Ollama unaffected). Verified by `ExternalAiConsent.test.tsx` (`3/3`).
+  - **`SS-PROD-003` (`render.production.yaml`, `test_phase_c_production.py`, `test_phase_d_integration.py`):** Simplified to single-API MVP (`suchnasetu-api-prod` with bounded `OCR_MAX_CONCURRENT_JOBS=1`; removed unimplemented `suchnasetu-ocr-worker-prod`) and verified `recover_abandoned_jobs()` never falsely marks interrupted jobs `completed`.
+  - **`SS-PROD-005` (`Header.tsx`, `DashboardView.tsx`):** Fixed `390px` mobile header spacing (`PS02` vs Bell) and `768px` tablet deadline pill wrapping (`whitespace-nowrap`); re-verified `F1_F4_SCREENSHOTS_AND_OVERFLOW_OK=True` across `1366×768`, `768×1024`, and `390×844`.
+  - **`SS-PROD-006`–`009` Verification (`EXIT=0`):**
+    - Backend Phase A–D, Security, Storage & Migration (`10` modules): **`110 passed, 6 warnings in 30.50s`**.
+    - Migration `--dry-run` on disposable copy of `data/suchnasetu.db`: **`ok=True`, `total_rows=13306`**, SHA-256 digests verified (`EXIT=0`).
+    - Frontend: `oxlint` **`0` warnings/errors** (`97` files); `vitest run` **`29` files / `106` tests passed** (`15.62s`); `tsc -b && vite build` **`PASS`** (`865ms`, `1,985` modules).
+    - **Production Launch Gate:** **CONDITIONAL GO** — all local code blockers (`P0-1..P0-3`, `P1-1`) are resolved; remaining external prerequisites are **(1)** committing/pushing to `release/staging-phase-a` for CI (`docker-build` + `test-postgres`) verification and **(2)** provisioning Render PG16 + R2 + SMTP + OpenRouter + running staging smoke tests.
+  - **`SS-PROD-010` Pre-Commit Safety Review (`2026-12-19`):**
+    - Verified `release/staging-phase-a` (`d1c844c`), `13` modified + `5` new frontend files (`requirements.txt`, `render.production.yaml`, `test_phase_c_production.py`, `test_phase_d_integration.py`, `test_synthetic_demo_suite.py`, `F1–F5` frontend files), `SECRET_HITS: []`, all pre-existing user changes preserved.
+    - Verified `validate_production_readiness_config(env)` on `render.production.yaml` (`ok: True, errors: [], warnings: []`), targeted consent + OCR recovery backend tests (`7 passed, 26 deselected in 3.12s`), and `390px`/`768px`/`1366px` screenshots (`F1_F4_SCREENSHOTS_AND_OVERFLOW_OK=True`).
+    - **Branch Status:** **SAFE TO COMMIT** (18 reviewed files only; keep unrelated untracked reports/datasets unstaged).
+- **Exact Next Step Requiring Approval:** Approve committing and pushing the 18 reviewed files to `release/staging-phase-a` (PR #2) for full CI (`docker-build`, `test-postgres`, `test-backend`, `test-frontend`) verification.

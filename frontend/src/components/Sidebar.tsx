@@ -139,9 +139,10 @@ export const Sidebar: React.FC = () => {
                       key={item.id}
                       type="button"
                       onClick={() => handleSelectTab(item.id)}
+                      aria-current={isActive ? 'page' : undefined}
                       className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
                         isActive
-                          ? 'bg-[#08785D] text-white shadow-xs font-bold'
+                          ? 'nav-active-glow font-bold'
                           : 'text-[#526176] hover:bg-[#E8F7F0] hover:text-[#08785D]'
                       }`}
                     >
@@ -419,7 +420,7 @@ export const Sidebar: React.FC = () => {
   return (
     <>
       {/* Desktop / Large Screen Docked Sidebar */}
-      <aside className="hidden md:flex md:sticky md:top-[61px] flex-col w-64 lg:w-68 bg-[#F8FAFC] border-r border-[#E1E7EE] justify-between h-[calc(100vh-61px)] overflow-y-auto shrink-0 shadow-xs">
+      <aside className="glass-panel hidden md:flex md:sticky md:top-[61px] flex-col w-64 lg:w-68 border-r justify-between h-[calc(100vh-61px)] overflow-y-auto shrink-0 shadow-xs">
         {renderSidebarContent()}
       </aside>
 
@@ -434,7 +435,7 @@ export const Sidebar: React.FC = () => {
           />
 
           {/* Slide-over Panel */}
-          <aside className="relative z-10 w-72 max-w-[85vw] bg-[#F8FAFC] border-r border-[#E1E7EE] flex flex-col justify-between h-full overflow-y-auto shadow-2xl animate-in slide-in-from-left duration-200">
+          <aside className="glass-panel relative z-10 w-72 max-w-[85vw] border-r flex flex-col justify-between h-full overflow-y-auto shadow-2xl animate-in slide-in-from-left duration-200">
             {/* Drawer Header */}
             <div className="flex items-center justify-between p-3.5 border-b border-[#E1E7EE] bg-white shrink-0">
               <div className="flex items-center gap-2">

@@ -181,3 +181,25 @@ def test_dev_default_citizen_seed_requires_env_and_never_runs_in_production(tmp_
         assert cnt3 == 0
     finally:
         db3.close()
+
+
+def test_ocr_job_restart_recovery_never_marks_interrupted_job_completed(tmp_path):
+    """SS-PROD-003: Interrupted running OCR jobs recover to retryable/failed on restart, never completed."""
+    from notice2action.storage.db import DatabaseManager
+    from notice2action.storage.durable_state import DurableOCRJobQueue
+
+    db = DatabaseManager(db_path=tmp_path / "ocr_recover.db", uploads_dir=tmp_path / "uploads")
+    try:
+        q = DurableOCRJobQueue(db)
+        job = q.enqueue("u-restart", "scan.png", max_attempts=3)
+        claimed = q.claim_next_job("worker-old")
+        assert claimed is not None and claimed.id == job.id and claimed.status == "running"
+
+        stats = q.recover_abandoned_jobs(stale_after_seconds=0.0, now=time.time() + 10.0)
+        assert stats["requeued"] == 1
+        recovered = q.get_job_for_owner(job.id, "u-restart")
+        assert recovered is not None
+        assert recovered.status in ("retryable", "failed")
+        assert recovered.status != "completed"
+    finally:
+        db.close()

@@ -40,7 +40,7 @@ export const MobileBottomNav: React.FC = () => {
   return (
     <nav
       aria-label="Mobile Bottom Navigation"
-      className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 dark:bg-[#111C2F]/95 backdrop-blur-md border-t border-[#E1E7EE] dark:border-[#29384D] px-1 py-1 flex items-center justify-around shadow-lg select-none"
+      className="glass-panel md:hidden fixed bottom-0 left-0 right-0 z-30 border-t px-1 py-1 flex items-center justify-around shadow-lg select-none"
     >
       {navButtons.map((btn) => {
         const Icon = btn.icon;
@@ -74,6 +74,7 @@ export const MobileBottomNav: React.FC = () => {
       <button
         type="button"
         onClick={toggleMobileMenu}
+        aria-expanded={isMobileMenuOpen}
         className={`flex flex-col items-center justify-center flex-1 py-1 px-1 rounded-xl transition cursor-pointer ${
           isMobileMenuOpen || isMoreActive
             ? 'text-[#08785D] font-bold'
