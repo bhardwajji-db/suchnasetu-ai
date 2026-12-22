@@ -4,19 +4,30 @@ import { Sidebar } from '../components/Sidebar';
 import { NoticeProvider } from '../context/NoticeContext';
 
 describe('Sidebar Component', () => {
-  it('renders navigation tabs and quick-load controls', () => {
+  it('renders beginner-friendly navigation and expandable More Features', () => {
     render(
       <NoticeProvider>
         <Sidebar />
       </NoticeProvider>
     );
 
-    expect(screen.getByText('1. Ingestion & OCR')).toBeInTheDocument();
-    expect(screen.getByText('2. Grounded Facts')).toBeInTheDocument();
-    expect(screen.getByText('3. Summary & Actions')).toBeInTheDocument();
-    expect(screen.getByText('4. Revision Ledger')).toBeInTheDocument();
-    expect(screen.getByText('5. Eligibility Check')).toBeInTheDocument();
-    expect(screen.getByText('6. Follow-Up Q&A')).toBeInTheDocument();
+    expect(screen.getByText('Home')).toBeInTheDocument();
+    expect(screen.getByText('My Notices')).toBeInTheDocument();
+    expect(screen.getByText('Upload Notice')).toBeInTheDocument();
+    expect(screen.getByText('My Tasks & Deadlines')).toBeInTheDocument();
+    expect(screen.getByText('Ask AI')).toBeInTheDocument();
+    expect(screen.getByText('Settings')).toBeInTheDocument();
+
+    // Advanced features are tucked under More Features by default
+    const moreBtn = screen.getByRole('button', { name: /More Features/i });
+    expect(moreBtn).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(moreBtn);
+    expect(moreBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Grounded Facts')).toBeInTheDocument();
+    expect(screen.getByText('Revision Ledger')).toBeInTheDocument();
+    expect(screen.getByText('Eligibility Check')).toBeInTheDocument();
+    expect(screen.getByText('Demo Library')).toBeInTheDocument();
+
     expect(screen.getByText(/Competition Demo/i)).toBeInTheDocument();
     expect(screen.getByText(/Load Selected Notice/i)).toBeInTheDocument();
     expect(screen.getByText(/Reset Workspace/i)).toBeInTheDocument();

@@ -4,7 +4,7 @@ import { useTranslation } from '../i18n';
 import { FileDropzone } from '../components/FileDropzone';
 import { OCRPanel } from '../components/OCRPanel';
 import { NoticeBuffer } from '../components/NoticeBuffer';
-import { CivicWelcomeIllustration } from '../components/CivicWelcomeIllustration';
+import { StitchDocumentStage } from '../components/StitchDocumentStage';
 import { apiClient } from '../services/apiClient';
 import type { UserNotification, UserActivity } from '../types/api';
 import {
@@ -35,8 +35,6 @@ export const DashboardView: React.FC = () => {
     rawNoticeText,
     setRawNoticeText,
     setDocumentId,
-    systemHealth,
-    activeProvider,
     runAnalysis,
     isAnalyzing,
     uploadedImage,
@@ -45,7 +43,8 @@ export const DashboardView: React.FC = () => {
     savedNoticeIds,
     toggleSaveNotice,
     openEvidenceInspector,
-    clearBuffer,  resetSession,
+    clearBuffer,
+    resetSession,
     currentUser,
     setUnreadNotificationsCount,
   } = useNotice();
@@ -297,28 +296,9 @@ export const DashboardView: React.FC = () => {
   ).length;
 
   const upcomingDeadlinesCount = (weeklyPlan?.due_this_week_count || 0) + (weeklyPlan?.ambiguous_tasks?.length || 0);
-
-  // System status badge
-  const getSystemStatus = () => {
-    if (!systemHealth) {
-      return {
-        text: 'Checking system...',
-        color: 'text-[#92500A] bg-[#FFF4D6] border-[#FDE68A]',
-      };
-    }
-    if (systemHealth.overall_status === 'ok') {
-      return {
-        text: `System Ready · ${activeProvider === 'ollama' ? 'Local Gemma 4 (Ollama)' : activeProvider}`,
-        color: 'text-[#08785D] bg-[#E8F7F0] border-[#B7E7D2]',
-      };
-    }
-    return {
-      text: 'Diagnostics Warning',
-      color: 'text-[#92500A] bg-[#FFF4D6] border-[#FDE68A]',
-    };
-  };
-
-  const status = getSystemStatus();
+  const hasAnyNoticeData = Boolean(
+    savedNotices.length > 0 || combinedTasks.length > 0 || rawNoticeText?.trim()
+  );
 
   // FAQs
   const faqs = [
@@ -346,66 +326,67 @@ export const DashboardView: React.FC = () => {
 
   return (
     <div className="space-y-6 sm:space-y-8 animate-fadeIn pb-10">
-      {/* 1. Header Banner & Citizen Welcome Strip */}
-      <section className="relative overflow-hidden rounded-2xl sm:rounded-3xl bg-white border border-[#E1E7EE] p-5 sm:p-7 shadow-xs">
-        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className={`inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-semibold border ${status.color}`}>
-                <span className="w-2 h-2 rounded-full bg-[#08785D] animate-pulse" />
-                <span>{status.text}</span>
+      {/* 1. Calm Version 3 Hero */}
+      <section className="rounded-2xl border border-[#E2E8F0] bg-white p-6 sm:p-8">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+          <div className="lg:col-span-7 space-y-4 min-w-0">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold bg-[#ECFDF5] text-[#08785D] border border-[#B7E7D2]">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#08785D]" />
+              <span>
+                {currentUser?.name
+                  ? `Welcome back, ${currentUser.name}`
+                  : 'Private & Verified Notice Assistant'}
               </span>
-              {currentUser ? (
-                <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-[#12233D] border border-slate-200">
-                  {currentUser.email}
-                </span>
-              ) : (
-                <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-[#526176] border border-slate-200">
-                  {t('guestUser') || 'Guest Citizen Access'}
-                </span>
-              )}
             </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-[#12233D] tracking-tight">
-              {currentUser ? `Welcome back, ${currentUser.name}` : (t('dashboardOverview') || 'Citizen Civic Dashboard')}
+
+            <h1 className="text-2xl sm:text-4xl font-bold text-[#0F172A] tracking-tight leading-[1.15]">
+              Understand your notices. Know your next step.
             </h1>
-            <p className="text-xs sm:text-sm text-[#526176] max-w-2xl leading-relaxed">
-              {t('dashboardSubtitle') ||
-                'Your civic intelligence hub: track saved circulars, verified deadlines, pending actions, and notifications in real time.'}
+            <p className="text-sm sm:text-base text-[#475569] max-w-2xl leading-relaxed">
+              Your personal assistant for understanding official notices and taking the right action.
             </p>
+
+            {/* Primary & Secondary Citizen Actions */}
+            <div className="pt-1 flex items-center gap-3 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setActiveTab(1)}
+                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm text-white bg-[#08785D] hover:bg-[#065F46] transition cursor-pointer min-h-[44px]"
+              >
+                <UploadCloud className="w-4 h-4" />
+                <span>Upload a Notice</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsQuickIngestOpen((prev) => !prev)}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-medium text-sm text-[#0F172A] bg-[#F8FAFC] hover:bg-[#ECFDF5] hover:text-[#08785D] border border-[#CBD5E1] transition cursor-pointer min-h-[44px]"
+              >
+                <span>{isQuickIngestOpen ? 'Close Paste Box' : 'Paste Notice Text'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleLoadDemo}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-medium text-sm text-[#0F172A] bg-[#F8FAFC] hover:bg-[#ECFDF5] hover:text-[#08785D] border border-[#CBD5E1] transition cursor-pointer min-h-[44px]"
+              >
+                <Sparkles className="w-4 h-4 text-[#08785D]" />
+                <span>Explore Sample Notice</span>
+              </button>
+              <button
+                type="button"
+                onClick={fetchDashboardData}
+                disabled={isLoading}
+                className="p-2.5 rounded-xl text-[#475569] hover:text-[#0F172A] bg-[#F8FAFC] border border-[#CBD5E1] hover:bg-slate-100 transition cursor-pointer min-h-[44px] min-w-[44px] flex items-center justify-center"
+                title="Refresh Dashboard"
+                aria-label="Refresh Dashboard"
+              >
+                <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-[#08785D]' : ''}`} />
+              </button>
+            </div>
           </div>
 
-          {/* Tasteful Civic Notice & Deadline Vector Illustration */}
-          <div className="hidden lg:flex shrink-0 items-center justify-center py-1">
-            <CivicWelcomeIllustration className="w-36 h-28 drop-shadow-xs" />
-          </div>
-
-          {/* Action CTAs */}
-          <div className="flex items-center gap-2.5 flex-wrap w-full md:w-auto">
-            <button
-              type="button"
-              onClick={() => setIsQuickIngestOpen(!isQuickIngestOpen)}
-              className="flex-1 md:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs text-white bg-[#08785D] hover:bg-[#06664E] transition shadow-xs cursor-pointer"
-            >
-              <UploadCloud className="w-4 h-4" />
-              <span>{isQuickIngestOpen ? 'Close Quick Ingest' : (t('navIngestion') || 'Quick Ingest & Analyze')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleLoadDemo}
-              className="flex-1 md:flex-initial inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl font-semibold text-xs text-[#12233D] bg-[#F8FAFC] hover:bg-[#E8F7F0] hover:text-[#08785D] border border-[#CBD5E1] transition cursor-pointer"
-            >
-              <Sparkles className="w-4 h-4 text-[#08785D]" />
-              <span>{t('competitionDemo') || 'Explore Demo'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={fetchDashboardData}
-              disabled={isLoading}
-              className="p-2.5 rounded-xl text-[#526176] hover:text-[#12233D] bg-[#F8FAFC] border border-[#CBD5E1] hover:bg-slate-100 transition cursor-pointer"
-              title="Refresh Dashboard Data"
-            >
-              <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-[#08785D]' : ''}`} />
-            </button>
+          {/* Right Floating 3D Document Scanner Stage */}
+          <div className="hidden lg:flex lg:col-span-5 justify-end">
+            <StitchDocumentStage />
           </div>
         </div>
       </section>
@@ -475,18 +456,18 @@ export const DashboardView: React.FC = () => {
         </div>
       )}
 
-      {/* 3. Summary Metric Cards (4 Modern Cards) */}
+      {/* 3. Summary Metric Cards (4 Stitch 3D Cards) */}
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Card 1: Saved Notices */}
+        {/* Card 1: My Notices */}
         <div
           onClick={() => setActiveTab(9)}
-          className="bg-white border border-[#E1E7EE] hover:border-[#08785D] rounded-2xl p-4 sm:p-5 shadow-xs transition hover:shadow-sm cursor-pointer group"
+          className="glass-card-3d border border-[#10B981]/30 hover:border-[#10B981]/70 rounded-2xl p-4 sm:p-5 transition hover:-translate-y-1 motion-reduce:hover:translate-y-0 cursor-pointer group"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wider text-[#68778B]">
-              {t('summarySavedNotices') || 'Saved Notices'}
+              My Notices
             </span>
-            <div className="w-8 h-8 rounded-xl bg-[#E8F7F0] text-[#08785D] flex items-center justify-center group-hover:scale-105 transition-transform">
+            <div className="w-9 h-9 rounded-xl icon-3d-emerald text-[#08785D] flex items-center justify-center group-hover:scale-105 transition-transform">
               <BookMarked className="w-4 h-4" />
             </div>
           </div>
@@ -494,29 +475,29 @@ export const DashboardView: React.FC = () => {
             <span className="text-3xl font-extrabold text-[#12233D] tracking-tight">
               {savedNotices.length}
             </span>
-            <span className="text-xs text-[#526176]">circulars</span>
+            <span className="text-xs text-[#526176]">saved</span>
           </div>
-          <div className="mt-2 flex items-center justify-between text-xs text-[#526176]">
-            <span>{t('metricInPersonalTracker')}</span>
-            <span className="text-[#08785D] font-semibold inline-flex items-center gap-0.5 group-hover:translate-x-0.5 transition-transform">
-              {t('historyTitle')} <ChevronRight className="w-3 h-3" />
+          <div className="mt-2 flex items-center justify-between gap-2 text-xs text-[#526176]">
+            <span>Your notice library</span>
+            <span className="text-[#08785D] font-semibold inline-flex items-center gap-0.5 whitespace-nowrap shrink-0 group-hover:translate-x-0.5 transition-transform">
+              View All <ChevronRight className="w-3 h-3" />
             </span>
           </div>
         </div>
 
-        {/* Card 2: Pending Actions */}
+        {/* Card 2: Pending Tasks */}
         <div
           onClick={() => {
             const el = document.getElementById('action-plan-section');
             el?.scrollIntoView({ behavior: 'smooth' });
           }}
-          className="bg-white border border-[#E1E7EE] hover:border-[#245DC1] rounded-2xl p-4 sm:p-5 shadow-xs transition hover:shadow-sm cursor-pointer group"
+          className="glass-card-3d border border-[#16D9F5]/30 hover:border-[#16D9F5]/70 rounded-2xl p-4 sm:p-5 transition hover:-translate-y-1 motion-reduce:hover:translate-y-0 cursor-pointer group"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wider text-[#68778B]">
-              {t('summaryPendingActions') || 'Pending Actions'}
+              Pending Tasks
             </span>
-            <div className="w-8 h-8 rounded-xl bg-[#EAF2FF] text-[#245DC1] flex items-center justify-center group-hover:scale-105 transition-transform">
+            <div className="w-9 h-9 rounded-xl icon-3d-cyan text-[#245DC1] flex items-center justify-center group-hover:scale-105 transition-transform">
               <CheckSquare className="w-4 h-4" />
             </div>
           </div>
@@ -524,12 +505,12 @@ export const DashboardView: React.FC = () => {
             <span className="text-3xl font-extrabold text-[#12233D] tracking-tight">
               {pendingActionsCount}
             </span>
-            <span className="text-xs text-[#526176]">{t('metricTasksPending')}</span>
+            <span className="text-xs text-[#526176]">to do</span>
           </div>
-          <div className="mt-2 flex items-center justify-between text-xs text-[#526176]">
-            <span>{t('statusAwaitingCompletion')}</span>
-            <span className="text-[#245DC1] font-semibold inline-flex items-center gap-0.5 group-hover:translate-x-0.5 transition-transform">
-              {t('checklistTitle')} <ChevronRight className="w-3 h-3" />
+          <div className="mt-2 flex items-center justify-between gap-2 text-xs text-[#526176]">
+            <span>Next steps to take</span>
+            <span className="text-[#245DC1] font-semibold inline-flex items-center gap-0.5 whitespace-nowrap shrink-0 group-hover:translate-x-0.5 transition-transform">
+              See Tasks <ChevronRight className="w-3 h-3" />
             </span>
           </div>
         </div>
@@ -540,13 +521,13 @@ export const DashboardView: React.FC = () => {
             const el = document.getElementById('upcoming-deadlines-section');
             el?.scrollIntoView({ behavior: 'smooth' });
           }}
-          className="bg-white border border-[#E1E7EE] hover:border-amber-400 rounded-2xl p-4 sm:p-5 shadow-xs transition hover:shadow-sm cursor-pointer group"
+          className="glass-card-3d border border-[#F59E0B]/30 hover:border-[#F59E0B]/70 rounded-2xl p-4 sm:p-5 transition hover:-translate-y-1 motion-reduce:hover:translate-y-0 cursor-pointer group"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wider text-[#68778B]">
-              {t('summaryUpcomingDeadlines') || 'Upcoming Deadlines'}
+              Upcoming Deadlines
             </span>
-            <div className="w-8 h-8 rounded-xl bg-[#FFF4D6] text-[#92500A] flex items-center justify-center group-hover:scale-105 transition-transform">
+            <div className="w-9 h-9 rounded-xl icon-3d-amber text-[#92500A] flex items-center justify-center group-hover:scale-105 transition-transform">
               <Calendar className="w-4 h-4" />
             </div>
           </div>
@@ -554,29 +535,29 @@ export const DashboardView: React.FC = () => {
             <span className="text-3xl font-extrabold text-[#12233D] tracking-tight">
               {upcomingDeadlinesCount}
             </span>
-            <span className="text-xs text-[#526176]">{t('metricDueWithinWindow')}</span>
+            <span className="text-xs text-[#526176]">due soon</span>
           </div>
-          <div className="mt-2 flex items-center justify-between text-xs text-[#526176]">
-            <span>{weeklyPlan?.ambiguous_tasks?.length ? `${weeklyPlan.ambiguous_tasks.length} tentative` : 'Dates verified'}</span>
-            <span className="text-[#92500A] font-semibold inline-flex items-center gap-0.5 group-hover:translate-x-0.5 transition-transform">
-              {t('calendarLink')} <ChevronRight className="w-3 h-3" />
+          <div className="mt-2 flex items-center justify-between gap-2 text-xs text-[#526176]">
+            <span>{weeklyPlan?.ambiguous_tasks?.length ? `${weeklyPlan.ambiguous_tasks.length} tentative` : 'Important dates'}</span>
+            <span className="text-[#92500A] font-semibold inline-flex items-center gap-0.5 whitespace-nowrap shrink-0 group-hover:translate-x-0.5 transition-transform">
+              See Dates <ChevronRight className="w-3 h-3" />
             </span>
           </div>
         </div>
 
-        {/* Card 4: Notifications */}
+        {/* Card 4: Recent Activity / Notifications */}
         <div
           onClick={() => {
             const el = document.getElementById('notification-center-section');
             el?.scrollIntoView({ behavior: 'smooth' });
           }}
-          className="bg-white border border-[#E1E7EE] hover:border-purple-400 rounded-2xl p-4 sm:p-5 shadow-xs transition hover:shadow-sm cursor-pointer group"
+          className="glass-card-3d border border-[#A855F7]/30 hover:border-[#A855F7]/70 rounded-2xl p-4 sm:p-5 transition hover:-translate-y-1 motion-reduce:hover:translate-y-0 cursor-pointer group"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold uppercase tracking-wider text-[#68778B]">
-              {t('summaryNotifications') || 'Notifications'}
+              Recent Activity / Notifications
             </span>
-            <div className="w-8 h-8 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center group-hover:scale-105 transition-transform">
+            <div className="w-9 h-9 rounded-xl icon-3d-violet text-purple-600 flex items-center justify-center group-hover:scale-105 transition-transform">
               <Bell className="w-4 h-4" />
             </div>
           </div>
@@ -584,28 +565,70 @@ export const DashboardView: React.FC = () => {
             <span className="text-3xl font-extrabold text-[#12233D] tracking-tight">
               {unreadNotifsCount}
             </span>
-            <span className="text-xs text-[#526176]">{t('metricUnread')}</span>
+            <span className="text-xs text-[#526176]">unread</span>
           </div>
-          <div className="mt-2 flex items-center justify-between text-xs text-[#526176]">
-            <span>{notifications.length} total messages</span>
-            <span className="text-purple-600 font-semibold inline-flex items-center gap-0.5 group-hover:translate-x-0.5 transition-transform">
-              {t('summaryNotifications')} <ChevronRight className="w-3 h-3" />
+          <div className="mt-2 flex items-center justify-between gap-2 text-xs text-[#526176]">
+            <span>{activities.length} recent updates</span>
+            <span className="text-purple-600 font-semibold inline-flex items-center gap-0.5 whitespace-nowrap shrink-0 group-hover:translate-x-0.5 transition-transform">
+              View Updates <ChevronRight className="w-3 h-3" />
             </span>
           </div>
         </div>
       </section>
 
+      {/* Helpful First-Time Empty State */}
+      {!isLoading && !hasAnyNoticeData && (
+        <section className="glass-panel border rounded-2xl p-6 sm:p-8 text-center space-y-4 shadow-xs">
+          <div className="w-12 h-12 rounded-2xl icon-3d-emerald text-[#08785D] flex items-center justify-center mx-auto">
+            <UploadCloud className="w-6 h-6" />
+          </div>
+          <div className="space-y-1.5 max-w-lg mx-auto">
+            <h2 className="text-lg sm:text-xl font-bold text-[#12233D]">
+              No notices yet. Upload your first official notice to get started.
+            </h2>
+            <p className="text-xs sm:text-sm text-[#526176]">
+              Upload a PDF, photo, or document, or paste notice text. We will summarize it in plain language, list important dates, and show your next steps.
+            </p>
+          </div>
+          <div className="flex items-center justify-center gap-3 flex-wrap pt-1">
+            <button
+              type="button"
+              onClick={() => setActiveTab(1)}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm text-white bg-[#08785D] hover:bg-[#06664E] transition shadow-xs cursor-pointer"
+            >
+              <UploadCloud className="w-4 h-4" />
+              <span>Upload a Notice</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsQuickIngestOpen(true)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl font-semibold text-xs text-[#12233D] bg-[#F8FAFC] hover:bg-[#E8F7F0] border border-[#CBD5E1] transition cursor-pointer"
+            >
+              <span>Paste Notice Text</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleLoadDemo}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl font-semibold text-xs text-[#08785D] bg-[#E8F7F0] hover:bg-[#DDF7EA] border border-[#B7E7D2] transition cursor-pointer"
+            >
+              <Sparkles className="w-4 h-4" />
+              <span>Explore Sample Notice</span>
+            </button>
+          </div>
+        </section>
+      )}
+
       {/* Quick Ingest Collapsible Workspace */}
       {isQuickIngestOpen && (
-        <section className="bg-white border border-[#E1E7EE] rounded-2xl p-5 sm:p-6 space-y-4 shadow-xs animate-fadeIn">
+        <section className="glass-panel border rounded-2xl p-5 sm:p-6 space-y-4 shadow-xs animate-fadeIn">
           <div className="flex items-center justify-between pb-3 border-b border-[#E1E7EE]">
             <div>
               <h2 className="text-sm font-bold text-[#12233D] uppercase tracking-wide flex items-center gap-2">
                 <UploadCloud className="w-4 h-4 text-[#08785D]" />
-                <span>Quick Notice Ingestion & Ground-Truth Buffer</span>
+                <span>Quick Upload or Paste Notice</span>
               </h2>
               <p className="text-xs text-[#526176]">
-                Drop or paste any official document to extract verified text and run local Gemma 4 analysis.
+                Upload a file or paste any official notice to get a plain-language summary, key dates, and next steps.
               </p>
             </div>
             <button
@@ -646,7 +669,7 @@ export const DashboardView: React.FC = () => {
         {/* Left Column (8 of 12 cols): Deadlines, Actions, and Overview */}
         <div className="lg:col-span-8 space-y-6">
           {/* Section A: Upcoming Deadlines & Calendar Radar */}
-          <section id="upcoming-deadlines-section" className="bg-white border border-[#E1E7EE] rounded-2xl p-5 sm:p-6 shadow-xs space-y-4">
+          <section id="upcoming-deadlines-section" className="glass-panel border rounded-2xl p-5 sm:p-6 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-3 border-b border-[#E1E7EE]">
               <div>
                 <div className="flex items-center gap-2">
@@ -661,12 +684,12 @@ export const DashboardView: React.FC = () => {
                 </p>
               </div>
 
-              {/* Filter Pills */}
-              <div className="flex items-center gap-1 bg-[#F8FAFC] border border-[#E1E7EE] p-0.5 rounded-lg text-xs font-semibold">
+              {/* Stitch Filter Pills */}
+              <div className="flex items-center gap-1 bg-[#F8FAFC] border border-[#E1E7EE] p-1 rounded-full text-xs font-semibold shrink-0">
                 <button
                   type="button"
                   onClick={() => setDeadlineFilter('all')}
-                  className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
+                  className={`whitespace-nowrap px-3 py-1 rounded-full transition cursor-pointer ${
                     deadlineFilter === 'all' ? 'bg-[#08785D] text-white shadow-xs' : 'text-[#526176] hover:text-[#12233D]'
                   }`}
                 >
@@ -675,7 +698,7 @@ export const DashboardView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setDeadlineFilter('due_this_week')}
-                  className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
+                  className={`whitespace-nowrap px-3 py-1 rounded-full transition cursor-pointer ${
                     deadlineFilter === 'due_this_week' ? 'bg-[#08785D] text-white shadow-xs' : 'text-[#526176] hover:text-[#12233D]'
                   }`}
                 >
@@ -684,7 +707,7 @@ export const DashboardView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setDeadlineFilter('tentative')}
-                  className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
+                  className={`whitespace-nowrap px-3 py-1 rounded-full transition cursor-pointer ${
                     deadlineFilter === 'tentative' ? 'bg-[#08785D] text-white shadow-xs' : 'text-[#526176] hover:text-[#12233D]'
                   }`}
                 >
@@ -1017,7 +1040,7 @@ export const DashboardView: React.FC = () => {
                       className={`p-3 rounded-xl border transition cursor-pointer relative group ${
                         n.is_read
                           ? 'bg-[#F8FAFC] border-[#E1E7EE]'
-                          : 'bg-purple-50/40 border-purple-200'
+                          : 'bg-purple-50/40 dark:bg-purple-950/30 border-purple-200 dark:border-purple-800/50'
                       }`}
                     >
                       <div className="flex items-start gap-2.5">

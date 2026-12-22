@@ -31,7 +31,6 @@ import {
   Volume2,
   ArrowRight,
   ExternalLink,
-  Layers,
   FolderOpen,
   Info,
   Calendar,
@@ -80,14 +79,20 @@ export const IngestionView: React.FC = () => {
     analysisPhase,
     openEvidenceInspector,
     openConfirmationModal,
+    openOriginalNoticeModal,
+    originalSource,
     analyzedFingerprint,
+    loadSampleFixture,
+    checklistEn,
   } = useNotice();
   const { t } = useTranslation();
 
   // Workspace View State
   const [activeAnalysisTab, setActiveAnalysisTab] = useState<
-    'overview' | 'facts' | 'eligibility' | 'evidence' | 'actions' | 'qa' | 'changes'
+    'overview' | 'facts' | 'actions' | 'deadlines' | 'documents' | 'fees' | 'qa' | 'eligibility' | 'evidence' | 'changes'
   >('overview');
+  const [showAdvancedDetails, setShowAdvancedDetails] = useState<boolean>(false);
+  const [showSideBySideSource, setShowSideBySideSource] = useState<boolean>(false);
   const [mobileTab, setMobileTab] = useState<'source' | 'analysis'>('analysis');
 
   const handleStartAnalysis = () => {
@@ -278,46 +283,42 @@ export const IngestionView: React.FC = () => {
 
   return (
     <div className="space-y-5">
-      {/* Workspace Breadcrumb & Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-2 border-b border-[#E1E7EE]">
+      {/* Workspace Header — Calm Version 3 */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[#E2E8F0]">
         <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-[#E8F7F0] text-[#08785D] border border-[#B7E7D2]">
-              CIVIC NOTICE INTELLIGENCE
-            </span>
-            {structuredNotice && (
-              <>
-                <span className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-[#EAF2FF] text-[#245DC1] border border-[#BFDBFE]">
-                  GROUNDED & VERIFIED
-                </span>
-                <span className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-[#E8F7F0] text-[#08785D] border border-[#B7E7D2]">
-                  Notice Analyzed
-                </span>
-              </>
-            )}
-          </div>
-          <h1 className="text-xl font-bold text-[#12233D] tracking-tight flex items-center gap-2">
-            <Layers className="w-5 h-5 text-[#08785D]" />
-            <span>{t('ingestionTitle') || 'Notice Intelligence Workspace'}</span>
+          <h1 className="text-2xl sm:text-3xl font-bold text-[#0F172A] tracking-tight">
+            {structuredNotice ? 'Notice Analysis' : 'Upload & Understand Your Notice'}
           </h1>
-          <p className="text-xs text-[#526176] mt-0.5 max-w-2xl">
-            {t('ingestionSubtitle') || 'Ingest and review official circulars, scholarships, and administrative notifications.'}
+          <p className="text-sm sm:text-[15px] text-[#475569] mt-1 max-w-2xl leading-relaxed">
+            {structuredNotice
+              ? 'Read your plain-language summary, deadlines, required documents, and next steps.'
+              : 'Upload a file, paste text, or try a sample notice to get a clear summary and action plan.'}
           </p>
         </div>
 
-        {/* Primary Action Buttons */}
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        {/* Primary Action Buttons (single clear non-duplicated controls) */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          {!structuredNotice && rawNoticeText.trim() && (
+            <button
+              type="button"
+              onClick={openOriginalNoticeModal}
+              className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-medium text-[#0F172A] bg-white border border-[#CBD5E1] hover:bg-[#F8FAFC] transition cursor-pointer min-h-[44px]"
+            >
+              <FileText className="w-4 h-4 text-[#08785D]" />
+              <span>View Original Notice</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setIsIngestionDrawerOpen(!isIngestionDrawerOpen)}
             className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-[#12233D] bg-white border border-[#CBD5E1] hover:bg-[#F8FAFC] transition shadow-xs cursor-pointer"
           >
             <FolderOpen className="w-3.5 h-3.5 text-[#08785D]" />
-            <span>{isIngestionDrawerOpen ? t('hideIngestionTools') : t('uploadOcrSource')}</span>
+            <span>{isIngestionDrawerOpen ? (t('hideIngestionTools') || 'Hide Upload Box') : (t('uploadOcrSource') || 'Upload or Paste Notice')}</span>
             {isIngestionDrawerOpen ? (
               <ChevronUp className="w-3.5 h-3.5 text-[#68778B]" />
             ) : (
-              <ChevronDown className="w-3.5 h-3.5 text-[#68778B]" />
+              <ChevronDown className="w-3.5 h-3.5 text-[#68785D]" />
             )}
           </button>
 
@@ -330,17 +331,66 @@ export const IngestionView: React.FC = () => {
             <Play className={`w-3.5 h-3.5 fill-white ${isAnalyzing ? 'animate-spin' : ''}`} />
             <span>
               {isAnalyzing
-                ? (t('analyzingNotice') || 'Grounding with Gemma 4...')
+                ? 'Reading Your Notice...'
                 : structuredNotice
-                ? (t('analyzeNotice') || 'Re-Analyze Notice')
-                : (t('analyzeNotice') || 'Analyze Notice with Local Gemma 4')} {analysisDuration ? ' (' + analysisDuration.toFixed(1) + 's)' : ''}
+                ? 'Re-analyze'
+                : 'Understand This Notice'}
             </span>
           </button>
         </div>
       </div>
 
+      {/* 4-Step Guided Citizen Progress Strip (collapses once analysis results are ready) */}
+      {!structuredNotice && (
+      <div className="rounded-2xl border border-[#E2E8F0] bg-white p-3.5 sm:p-4">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[13px]">
+          {[
+            { step: 1, label: '1. Upload Document', done: Boolean(rawNoticeText.trim() || uploadedImage) },
+            { step: 2, label: '2. Choose Language', done: Boolean(rawNoticeText.trim()) },
+            { step: 3, label: '3. Process Notice', done: Boolean(structuredNotice), active: isAnalyzing },
+            { step: 4, label: '4. View Results', done: Boolean(structuredNotice) },
+          ].map((s) => (
+            <div
+              key={s.step}
+              className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl border transition ${
+                s.active
+                  ? 'bg-[#ECFDF5] border-[#08785D] text-[#08785D] font-semibold'
+                  : s.done
+                  ? 'bg-[#ECFDF5] border-[#B7E7D2] text-[#08785D] font-medium'
+                  : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#475569]'
+              }`}
+            >
+              <span className={`w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 ${
+                s.done ? 'bg-[#08785D] text-white' : 'bg-slate-200 text-[#0F172A]'
+              }`}>
+                {s.done ? '✓' : s.step}
+              </span>
+              <span className="truncate">{s.label}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+      )}
+
+      {/* Calm Analysis Complete Status Bar (shown after analysis) */}
+      {structuredNotice && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-xl bg-[#ECFDF5] border border-[#B7E7D2] text-[13px] text-[#08785D]">
+          <div className="flex items-center gap-2 font-medium">
+            <Check className="w-4 h-4 shrink-0" />
+            <span>
+              Analysis complete{analysisDuration ? ` in ${analysisDuration.toFixed(1)}s` : ''} · Grounded in your original notice
+            </span>
+          </div>
+          {detectedLangMeta && (
+            <span className="text-xs font-medium text-[#065F46]">
+              Source: {(SUPPORTED_LANGUAGES as any)[detectedLangMeta.detected_language]?.nativeName || detectedLangMeta.detected_language.toUpperCase()} ({(detectedLangMeta.confidence * 100).toFixed(0)}%)
+            </span>
+          )}
+        </div>
+      )}
+
       {/* Multilingual Source & Output Language Separation Bar */}
-      <div className="bg-white rounded-2xl p-4 border border-[#E1E7EE] shadow-xs grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="bg-white rounded-2xl p-4 border border-[#E2E8F0] grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Source Language Card */}
         <div className="flex flex-col gap-2 p-3 rounded-xl bg-[#F8FAFC] border border-[#E1E7EE]">
           <div className="flex items-center justify-between">
@@ -396,7 +446,7 @@ export const IngestionView: React.FC = () => {
               Target: {(SUPPORTED_LANGUAGES as any)[outputLang]?.nativeName || outputLang.toUpperCase()}
             </span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <select
               value={outputLang}
               onChange={(e) => {
@@ -407,7 +457,7 @@ export const IngestionView: React.FC = () => {
                 }
               }}
               aria-label={t("aiOutputLanguage")}
-              className="flex-1 bg-white border border-[#CBD5E1] rounded-lg px-2.5 py-1.5 text-xs font-bold text-[#12233D] outline-hidden focus:border-[#245DC1] cursor-pointer"
+              className="flex-1 min-w-[140px] bg-white border border-[#CBD5E1] rounded-lg px-2.5 py-1.5 text-xs font-bold text-[#12233D] outline-hidden focus:border-[#245DC1] cursor-pointer"
             >
               {LANGUAGE_CODES.map((code) => (
                 <option key={code} value={code}>
@@ -420,11 +470,11 @@ export const IngestionView: React.FC = () => {
                 type="button"
                 onClick={() => regenerateInLanguage(outputLang)}
                 disabled={isAnalyzing}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold text-white bg-[#245DC1] hover:bg-[#1D4BA8] transition disabled:opacity-50 cursor-pointer shadow-xs shrink-0"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold text-[#1D4ED8] bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] transition disabled:opacity-50 cursor-pointer shrink-0"
                 title="Regenerate citizen explanations in the selected output language without re-running OCR"
               >
-                <RefreshCw className={`w-3 h-3 ${isAnalyzing ? 'animate-spin' : ''}`} />
-                <span>{t("reAnalyzeNotice") || "Regenerate"}</span>
+                <RefreshCw className={`w-3.5 h-3.5 ${isAnalyzing ? 'animate-spin' : ''}`} />
+                <span>Update Language</span>
               </button>
             )}
           </div>
@@ -623,17 +673,27 @@ export const IngestionView: React.FC = () => {
         );
       })()}
 
-      {/* Collapsible Ingestion & OCR Drawer */}
+      {/* Collapsible Upload & Paste Drawer */}
       {isIngestionDrawerOpen && (
-        <div className="bg-white border border-[#E1E7EE] rounded-2xl p-5 shadow-xs space-y-4 animate-in fade-in duration-200">
-          <div className="flex items-center justify-between pb-2 border-b border-[#E1E7EE]">
-            <span className="text-xs font-bold uppercase tracking-wider text-[#12233D] flex items-center gap-2">
-              <FolderOpen className="w-4 h-4 text-[#08785D]" />
-              {t('docIngestionOcrTitle')}
-            </span>
-            <span className="text-[11px] text-[#526176]">
-              {t('docIngestionOcrDesc')}
-            </span>
+        <div className="glass-panel border border-[#E1E7EE] rounded-2xl p-5 shadow-xs space-y-4 animate-in fade-in duration-200">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-[#E1E7EE]">
+            <div>
+              <span className="text-xs font-bold uppercase tracking-wider text-[#12233D] flex items-center gap-2">
+                <FolderOpen className="w-4 h-4 text-[#08785D]" />
+                <span>Step 1: Upload a File, Paste Text, or Try a Sample</span>
+              </span>
+              <span className="text-[11px] text-[#526176] block mt-0.5">
+                Supported formats: PDF, DOCX, PNG, JPG, WEBP, or TXT (up to 10 MB)
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => loadSampleFixture('synthetic_scholarship_notice.txt')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-[#08785D] bg-[#E8F7F0] hover:bg-[#DDF7EA] border border-[#B7E7D2] transition cursor-pointer self-start sm:self-auto"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Try Sample Notice</span>
+            </button>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
@@ -692,14 +752,12 @@ export const IngestionView: React.FC = () => {
            ========================================================================= */}
         <div
           ref={sourceContainerRef}
-          className={`bg-white border border-[#E1E7EE] rounded-2xl shadow-xs overflow-hidden flex flex-col transition-all duration-300 ${
-            mobileTab === 'source' ? 'block' : 'hidden lg:flex'
+          className={`glass-panel border border-[#E1E7EE] rounded-2xl shadow-xs overflow-hidden flex flex-col transition-all duration-300 ${
+            mobileTab === 'source' ? 'block' : showSideBySideSource ? 'hidden lg:flex' : 'hidden'
           } ${
             isSourceExpanded
               ? 'lg:col-span-12'
-              : structuredNotice
-              ? 'lg:col-span-5'
-              : 'lg:col-span-6'
+              : 'lg:col-span-5'
           }`}
         >
           {/* Source Document Header & Metadata */}
@@ -913,110 +971,223 @@ export const IngestionView: React.FC = () => {
           } ${
             isSourceExpanded
               ? 'hidden'
-              : structuredNotice
+              : showSideBySideSource
               ? 'lg:col-span-7'
-              : 'lg:col-span-6'
+              : 'lg:col-span-12'
           }`}
         >
-          {/* Analysis Section Tabs Navigation */}
-          <div className="bg-white border border-[#E1E7EE] rounded-2xl shadow-xs overflow-hidden">
-            <div className="flex items-center overflow-x-auto no-scrollbar border-b border-[#E1E7EE] bg-[#F8FAFC] p-1.5 gap-1">
+          {/* Document Summary Header when analyzed */}
+          {structuredNotice && (
+            <div className="glass-panel border rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  {originalSource?.kind === 'demo' ? (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE]">
+                      DEMO
+                    </span>
+                  ) : originalSource?.kind === 'uploaded' ? (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-[#ECFDF5] text-[#08785D] border border-[#B7E7D2]">
+                      Your Uploaded Document
+                    </span>
+                  ) : null}
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-[#E8F7F0] text-[#08785D] border border-[#B7E7D2]">
+                    Ready &amp; Grounded
+                  </span>
+                  {structuredNotice.issuing_authority?.value && (
+                    <span className="text-xs font-medium text-[#526176] truncate">
+                      {structuredNotice.issuing_authority.value}
+                    </span>
+                  )}
+                  {originalSource?.filename && (
+                    <span className="text-[11px] font-mono text-[#64748B] truncate">
+                      • {originalSource.filename} ({(originalSource.format || '').toUpperCase()})
+                    </span>
+                  )}
+                </div>
+                <h2 className="text-base sm:text-lg font-extrabold text-[#12233D] truncate">
+                  {structuredNotice.main_subject?.value || 'Analyzed Official Notice'}
+                </h2>
+              </div>
               <button
                 type="button"
-                onClick={() => setActiveAnalysisTab('overview')}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
-                  activeAnalysisTab === 'overview'
-                    ? 'bg-[#08785D] text-white shadow-xs'
-                    : 'text-[#526176] hover:bg-white hover:text-[#12233D]'
-                }`}
+                onClick={openOriginalNoticeModal}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-[#08785D] bg-[#E8F7F0] hover:bg-[#DDF7EA] border border-[#B7E7D2] transition shrink-0 cursor-pointer self-start sm:self-auto"
               >
                 <FileText className="w-3.5 h-3.5" />
-                <span>{t('tabOverview')}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveAnalysisTab('facts')}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
-                  activeAnalysisTab === 'facts'
-                    ? 'bg-[#08785D] text-white shadow-xs'
-                    : 'text-[#526176] hover:bg-white hover:text-[#12233D]'
-                }`}
-              >
-                <CheckSquare className="w-3.5 h-3.5" />
-                <span>{t('tabKeyFacts')}</span>
-                {structuredNotice && (
-                  <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-white/20 text-inherit">
-                    8
-                  </span>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveAnalysisTab('eligibility')}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
-                  activeAnalysisTab === 'eligibility'
-                    ? 'bg-[#08785D] text-white shadow-xs'
-                    : 'text-[#526176] hover:bg-white hover:text-[#12233D]'
-                }`}
-              >
-                <UserCheck className="w-3.5 h-3.5" />
-                <span>{t('tabEligibility')}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveAnalysisTab('evidence')}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
-                  activeAnalysisTab === 'evidence'
-                    ? 'bg-[#08785D] text-white shadow-xs'
-                    : 'text-[#526176] hover:bg-white hover:text-[#12233D]'
-                }`}
-              >
-                <ShieldCheck className="w-3.5 h-3.5" />
-                <span>{t('tabEvidence')}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveAnalysisTab('actions')}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
-                  activeAnalysisTab === 'actions'
-                    ? 'bg-[#08785D] text-white shadow-xs'
-                    : 'text-[#526176] hover:bg-white hover:text-[#12233D]'
-                }`}
-              >
-                <ListTodo className="w-3.5 h-3.5" />
-                <span>{t('tabActionPlan')}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveAnalysisTab('qa')}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
-                  activeAnalysisTab === 'qa'
-                    ? 'bg-[#08785D] text-white shadow-xs'
-                    : 'text-[#526176] hover:bg-white hover:text-[#12233D]'
-                }`}
-              >
-                <MessageSquare className="w-3.5 h-3.5" />
-                <span>{t('tabAskQA')}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveAnalysisTab('changes')}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
-                  activeAnalysisTab === 'changes'
-                    ? 'bg-[#08785D] text-white shadow-xs'
-                    : 'text-[#526176] hover:bg-white hover:text-[#12233D]'
-                }`}
-              >
-                <GitCompare className="w-3.5 h-3.5" />
-                <span>{t('tabRelatedChanges')}</span>
+                <span>Open Original Notice</span>
               </button>
             </div>
+          )}
+
+          {/* Calm Single-Row Version 3 Navigation Bar (zero wrapping!) + Expandable Advanced Details */}
+          <div className="rounded-2xl border border-[#E2E8F0] bg-white overflow-hidden">
+            <div className="flex items-center justify-between border-b border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-2 gap-2">
+              <div className="flex items-center gap-1 overflow-x-auto flex-nowrap min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setActiveAnalysisTab('overview')}
+                  className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-[13px] font-semibold transition whitespace-nowrap cursor-pointer shrink-0 ${
+                    activeAnalysisTab === 'overview'
+                      ? 'bg-[#08785D] text-white'
+                      : 'text-[#475569] hover:bg-white hover:text-[#0F172A]'
+                  }`}
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>Overview</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveAnalysisTab('actions')}
+                  className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-[13px] font-medium transition whitespace-nowrap cursor-pointer shrink-0 ${
+                    activeAnalysisTab === 'actions'
+                      ? 'bg-[#08785D] text-white'
+                      : 'text-[#475569] hover:bg-white hover:text-[#0F172A]'
+                  }`}
+                >
+                  <ListTodo className="w-3.5 h-3.5" />
+                  <span>What You Need to Do</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveAnalysisTab('deadlines')}
+                  className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-[13px] font-medium transition whitespace-nowrap cursor-pointer shrink-0 ${
+                    activeAnalysisTab === 'deadlines'
+                      ? 'bg-[#08785D] text-white'
+                      : 'text-[#475569] hover:bg-white hover:text-[#0F172A]'
+                  }`}
+                >
+                  <Calendar className="w-3.5 h-3.5" />
+                  <span>Dates</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveAnalysisTab('documents')}
+                  className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-[13px] font-medium transition whitespace-nowrap cursor-pointer shrink-0 ${
+                    activeAnalysisTab === 'documents'
+                      ? 'bg-[#08785D] text-white'
+                      : 'text-[#475569] hover:bg-white hover:text-[#0F172A]'
+                  }`}
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                  <span>Documents</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveAnalysisTab('eligibility')}
+                  className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-[13px] font-medium transition whitespace-nowrap cursor-pointer shrink-0 ${
+                    activeAnalysisTab === 'eligibility'
+                      ? 'bg-[#08785D] text-white'
+                      : 'text-[#475569] hover:bg-white hover:text-[#0F172A]'
+                  }`}
+                >
+                  <UserCheck className="w-3.5 h-3.5" />
+                  <span>Eligibility</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveAnalysisTab('fees')}
+                  className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-[13px] font-medium transition whitespace-nowrap cursor-pointer shrink-0 ${
+                    activeAnalysisTab === 'fees'
+                      ? 'bg-[#08785D] text-white'
+                      : 'text-[#475569] hover:bg-white hover:text-[#0F172A]'
+                  }`}
+                >
+                  <Hash className="w-3.5 h-3.5" />
+                  <span>Fees</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveAnalysisTab('qa')}
+                  className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-[13px] font-medium transition whitespace-nowrap cursor-pointer shrink-0 ${
+                    activeAnalysisTab === 'qa'
+                      ? 'bg-[#08785D] text-white'
+                      : 'text-[#475569] hover:bg-white hover:text-[#0F172A]'
+                  }`}
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>Ask a Question</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0 pl-2 border-l border-[#E2E8F0]">
+                <button
+                  type="button"
+                  onClick={() => setShowAdvancedDetails((prev) => !prev)}
+                  aria-expanded={showAdvancedDetails}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-[13px] font-medium text-[#475569] hover:text-[#08785D] hover:bg-white border border-transparent hover:border-[#E2E8F0] transition cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <ShieldCheck className="w-4 h-4 text-[#08785D]" />
+                  <span>Advanced Details</span>
+                  {showAdvancedDetails ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+            </div>
+
+            {showAdvancedDetails && (
+              <div className="flex flex-wrap items-center gap-1.5 px-3 py-2 bg-[#F1F5F9] border-b border-[#E1E7EE]">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#68778B] mr-1">
+                  Advanced:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setActiveAnalysisTab('facts')}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    activeAnalysisTab === 'facts'
+                      ? 'bg-[#08785D] text-white'
+                      : 'bg-white text-[#475569] hover:text-[#0F172A] border border-[#E2E8F0]'
+                  }`}
+                >
+                  <CheckSquare className="w-3.5 h-3.5" />
+                  <span>All Extracted Facts</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowSideBySideSource((prev) => !prev)}
+                  className="hidden lg:flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer bg-white text-[#475569] hover:text-[#0F172A] border border-[#E2E8F0]"
+                >
+                  <FileText className="w-3.5 h-3.5 text-[#08785D]" />
+                  <span>{showSideBySideSource ? 'Hide Source Split' : 'Compare Source'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveAnalysisTab('evidence')}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    activeAnalysisTab === 'evidence'
+                      ? 'bg-[#08785D] text-white'
+                      : 'bg-white text-[#475569] hover:text-[#0F172A] border border-[#E2E8F0]'
+                  }`}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>Evidence &amp; Citations</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveAnalysisTab('changes')}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                    activeAnalysisTab === 'changes'
+                      ? 'bg-[#08785D] text-white'
+                      : 'bg-white text-[#475569] hover:text-[#0F172A] border border-[#E2E8F0]'
+                  }`}
+                >
+                  <GitCompare className="w-3.5 h-3.5" />
+                  <span>Revision Comparison</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab(5)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer bg-white text-[#475569] hover:text-[#0F172A] border border-[#E2E8F0]"
+                >
+                  <UserCheck className="w-3.5 h-3.5" />
+                  <span>Full Eligibility Checker</span>
+                </button>
+              </div>
+            )}
 
             {/* TAB CONTENTS CONTAINER */}
             <div className="p-5">
@@ -1396,13 +1567,79 @@ export const IngestionView: React.FC = () => {
                               <HelpCircle className="w-4 h-4 text-[#92500A]" />
                               <span>{t('missingInformationTitle')}</span>
                             </div>
-                            <ul className="list-disc list-inside space-y-1 text-[11px] opacity-90 pl-1">
-                              {structuredNotice.missing_information.map((item, idx) => (
+                            <ul className="list-disc list-inside space-y-1 text-[13px] opacity-90 pl-1">
+                              {Array.from(
+                                new Map(
+                                  structuredNotice.missing_information.map((item) => [item.trim().toLowerCase(), item.trim()])
+                                ).values()
+                              ).map((item, idx) => (
                                 <li key={idx}>{item}</li>
                               ))}
                             </ul>
                           </div>
                         )}
+
+                      {/* Version 3 Calm Vertical Reading Flow: Actions, Documents, Eligibility & Fees, Ask a Question */}
+                      <div className="pt-4 border-t border-[#E2E8F0] space-y-8">
+                        <section className="space-y-3">
+                          <h3 className="text-lg font-bold text-[#0F172A] flex items-center gap-2">
+                            <ListTodo className="w-5 h-5 text-[#08785D]" />
+                            <span>What Should You Do Next?</span>
+                          </h3>
+                          <ActionChecklistTable />
+                        </section>
+
+                        <section className="pt-4 border-t border-[#E2E8F0] space-y-3">
+                          <h3 className="text-lg font-bold text-[#0F172A] flex items-center gap-2">
+                            <FolderOpen className="w-5 h-5 text-[#08785D]" />
+                            <span>Documents You Need</span>
+                          </h3>
+                          <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-[15px] text-[#0F172A] leading-relaxed">
+                            {structuredNotice.required_documents?.value || (
+                              <span className="italic text-[#64748B]">Not stated in this notice.</span>
+                            )}
+                          </div>
+                        </section>
+
+                        <section className="pt-4 border-t border-[#E2E8F0] grid grid-cols-1 md:grid-cols-2 gap-6">
+                          <div className="space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <h3 className="text-lg font-bold text-[#0F172A] flex items-center gap-2">
+                                <UserCheck className="w-5 h-5 text-[#08785D]" />
+                                <span>Eligibility</span>
+                              </h3>
+                              <button
+                                type="button"
+                                onClick={() => setActiveTab(5)}
+                                className="text-xs font-semibold text-[#08785D] hover:underline cursor-pointer"
+                              >
+                                Check my eligibility →
+                              </button>
+                            </div>
+                            <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-[15px] text-[#0F172A] leading-relaxed">
+                              {structuredNotice.eligibility?.value || (
+                                <span className="italic text-[#64748B]">Not stated in this notice.</span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="space-y-2.5">
+                            <h3 className="text-lg font-bold text-[#0F172A] flex items-center gap-2">
+                              <Hash className="w-5 h-5 text-[#08785D]" />
+                              <span>Fees &amp; Charges</span>
+                            </h3>
+                            <div className="p-4 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] text-[15px] text-[#0F172A] leading-relaxed">
+                              {structuredNotice.fee_or_cost?.value || (
+                                <span className="italic text-[#64748B]">Not stated in this notice.</span>
+                              )}
+                            </div>
+                          </div>
+                        </section>
+
+                        <section className="pt-4 border-t border-[#E2E8F0] space-y-3">
+                          <GroundedQAChat />
+                        </section>
+                      </div>
                     </div>
                   )}
 
@@ -1582,6 +1819,86 @@ export const IngestionView: React.FC = () => {
                             </div>
                           ))}
                       </div>
+                    </div>
+                  )}
+
+                  {/* TAB 4: IMPORTANT DATES & DEADLINES */}
+                  {activeAnalysisTab === 'deadlines' && (
+                    <div className="space-y-4 animate-in fade-in duration-150">
+                      <div className="pb-2 border-b border-[#E1E7EE]">
+                        <h3 className="text-sm font-bold text-[#12233D] flex items-center gap-2">
+                          <Calendar className="w-4 h-4 text-[#08785D]" />
+                          <span>Important Dates & Deadlines</span>
+                        </h3>
+                        <p className="text-xs text-[#526176]">
+                          Verified dates extracted directly from the notice. Unmentioned dates are marked as &ldquo;Not stated&rdquo;.
+                        </p>
+                      </div>
+
+                      {renderFactItem('Closing / Application Deadline', structuredNotice.deadline, 'Deadline')}
+
+                      {checklistEn?.items && checklistEn.items.length > 0 && (
+                        <div className="space-y-2 pt-2">
+                          <h4 className="text-xs font-bold uppercase tracking-wider text-[#68778B]">
+                            Step Timelines From This Notice
+                          </h4>
+                          <div className="space-y-2">
+                            {checklistEn.items.map((item, idx) => (
+                              <div
+                                key={`${item.step_number || idx}-${item.action}`}
+                                className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E1E7EE] flex items-start justify-between gap-3"
+                              >
+                                <div className="space-y-0.5">
+                                  <div className="text-xs font-bold text-[#12233D]">
+                                    Step {item.step_number || idx + 1}: {item.action}
+                                  </div>
+                                  {item.notes && (
+                                    <p className="text-[11px] text-[#526176]">{item.notes}</p>
+                                  )}
+                                </div>
+                                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-white border border-[#E1E7EE] text-[#526176] shrink-0">
+                                  {(item as any).deadline || 'See notice'}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* TAB: FEES */}
+                  {activeAnalysisTab === 'fees' && (
+                    <div className="space-y-4 animate-in fade-in duration-150">
+                      <div className="pb-2 border-b border-[#E1E7EE]">
+                        <h3 className="text-sm font-bold text-[#12233D] flex items-center gap-2">
+                          <Hash className="w-4 h-4 text-[#08785D]" />
+                          <span>Application Fees &amp; Penalties</span>
+                        </h3>
+                        <p className="text-xs text-[#526176]">
+                          Fee amounts and late-fee rules stated in the notice. Unmentioned fees are marked as &ldquo;Not stated&rdquo;.
+                        </p>
+                      </div>
+
+                      {renderFactItem('Application / Processing Fees', structuredNotice.fee_or_cost, 'Fees')}
+                      {renderFactItem('Important Conditions & Penalties', structuredNotice.important_conditions, 'Conditions')}
+                    </div>
+                  )}
+
+                  {/* TAB: REQUIRED DOCUMENTS */}
+                  {activeAnalysisTab === 'documents' && (
+                    <div className="space-y-4 animate-in fade-in duration-150">
+                      <div className="pb-2 border-b border-[#E1E7EE]">
+                        <h3 className="text-sm font-bold text-[#12233D] flex items-center gap-2">
+                          <FolderOpen className="w-4 h-4 text-[#08785D]" />
+                          <span>Required Documents</span>
+                        </h3>
+                        <p className="text-xs text-[#526176]">
+                          Documents explicitly requested by this notice. Unmentioned requirements are marked as &ldquo;Not stated&rdquo;.
+                        </p>
+                      </div>
+
+                      {renderFactItem('Required Documents & Certificates', structuredNotice.required_documents, 'Documents')}
                     </div>
                   )}
 

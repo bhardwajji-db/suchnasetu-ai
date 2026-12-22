@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 
 export const DemoLibraryView: React.FC = () => {
-  const { loadDemoItem, isAnalyzing } = useNotice();
+  const { loadDemoItem, isAnalyzing, openSourcePreview } = useNotice();
   const [loadingItemId, setLoadingItemId] = useState<string | null>(null);
   const { t } = useTranslation();
 
@@ -165,28 +165,28 @@ export const DemoLibraryView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       {/* View Header */}
-      <div className="bg-white rounded-2xl p-6 border border-[#E1E7EE] shadow-xs">
+      <div className="rounded-2xl border border-[#E2E8F0] bg-white p-6">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-1">
-            <div className="flex items-center gap-2.5">
-              <div className="p-2.5 rounded-xl bg-[#E8F7F0] text-[#08785D]">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-[#ECFDF5] border border-[#B7E7D2] text-[#08785D]">
                 <BookOpen className="w-6 h-6" />
               </div>
               <div>
-                <h1 className="text-xl font-extrabold text-[#12233D] tracking-tight">
-                  {t('navDemoLibrary') || 'Saved Demo Notice Library'}
+                <h1 className="text-2xl font-bold text-[#0F172A] tracking-tight">
+                  {t('navDemoLibrary') || 'Sample Notice Library'}
                 </h1>
-                <p className="text-xs text-[#526176]">
-                  Searchable, persistent repository of 32 official notices across 10 constitutional languages and 7 file formats.
+                <p className="text-sm text-[#475569] mt-0.5">
+                  Searchable repository of 32 sample notices across 10 languages and 7 file formats.
                 </p>
               </div>
             </div>
           </div>
 
           {/* Quick Metrics */}
-          <div className="flex items-center gap-3 bg-[#F8FAFC] p-2.5 rounded-xl border border-[#E1E7EE] text-xs font-semibold">
+          <div className="flex items-center gap-3 bg-[#F8FAFC] p-3 rounded-xl border border-[#E2E8F0] text-xs font-semibold">
             <div className="text-center px-2">
               <span className="block text-base font-extrabold text-[#08785D]">{demos.length}</span>
               <span className="text-[10px] text-[#68778B] uppercase">Notices</span>
@@ -275,7 +275,7 @@ export const DemoLibraryView: React.FC = () => {
 
       {/* Main Grid */}
       {loading ? (
-        <div className="flex items-center justify-center p-12 bg-white rounded-2xl border border-[#E1E7EE]">
+        <div className="flex items-center justify-center p-12 glass-panel rounded-2xl border">
           <div className="flex flex-col items-center gap-3">
             <div className="w-8 h-8 border-3 border-[#08785D] border-t-transparent rounded-full animate-spin" />
             <span className="text-xs font-semibold text-[#526176]">Loading demo library records...</span>
@@ -286,7 +286,7 @@ export const DemoLibraryView: React.FC = () => {
           {error}
         </div>
       ) : filteredDemos.length === 0 ? (
-        <div className="flex flex-col items-center justify-center p-12 bg-white rounded-2xl border border-[#E1E7EE] text-center">
+        <div className="flex flex-col items-center justify-center p-12 glass-panel rounded-2xl border text-center">
           <BookOpen className="w-10 h-10 text-slate-300 mb-2" />
           <h3 className="text-sm font-bold text-[#12233D]">No matching demo notices found</h3>
           <p className="text-xs text-[#526176] mt-1">Try resetting the language, format, or search query filter.</p>
@@ -303,7 +303,7 @@ export const DemoLibraryView: React.FC = () => {
             return (
               <div
                 key={demo.id}
-                className="bg-white rounded-2xl p-5 border border-[#E1E7EE] hover:border-[#B7E7D2] hover:shadow-md transition-all flex flex-col justify-between group"
+                className="glass-card-3d rounded-2xl p-5 border hover:border-[#B7E7D2] hover:shadow-md transition-all flex flex-col justify-between group"
               >
                 <div className="space-y-3">
                   {/* Badges row */}
@@ -341,16 +341,37 @@ export const DemoLibraryView: React.FC = () => {
                 </div>
 
                 {/* Actions row */}
-                <div className="mt-4 pt-3 border-t border-[#E1E7EE] flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleOpenPreview(demo)}
-                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#526176] hover:text-[#12233D] hover:bg-slate-100 transition cursor-pointer"
-                    title="Preview extracted notice content"
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                    <span>Preview</span>
-                  </button>
+                <div className="mt-4 pt-3 border-t border-[#E1E7EE] flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-1">
+                    {['pdf', 'png', 'jpg', 'jpeg', 'webp', 'tif', 'tiff'].includes((demo.format || '').toLowerCase()) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openSourcePreview({
+                            kind: 'demo',
+                            url: apiClient.getDemoFileUrl(demo.id),
+                            filename: demo.file_path ? demo.file_path.split(/[\\/]/).pop() || demo.title : `${demo.id}.${(demo.format || '').toLowerCase()}`,
+                            format: (demo.format || '').toLowerCase(),
+                            title: demo.title,
+                          })
+                        }
+                        className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#1D4ED8] bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] transition cursor-pointer"
+                        title="View original PDF or image file"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        <span>View Original</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleOpenPreview(demo)}
+                      className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#475569] hover:text-[#0F172A] hover:bg-slate-100 transition cursor-pointer"
+                      title="Preview extracted notice content"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      <span>Preview</span>
+                    </button>
+                  </div>
 
                   <button
                     type="button"
@@ -379,7 +400,12 @@ export const DemoLibraryView: React.FC = () => {
 
       {/* Preview Modal */}
       {previewItem && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={previewItem.title}
+        >
           <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[80vh] flex flex-col shadow-2xl border border-[#E1E7EE]">
             <div className="flex items-center justify-between p-4 border-b border-[#E1E7EE]">
               <div>
@@ -391,6 +417,8 @@ export const DemoLibraryView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setPreviewItem(null)}
+                aria-label="Close preview"
+                title="Close preview"
                 className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-4 h-4" />

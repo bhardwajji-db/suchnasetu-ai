@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNotice } from '../context/NoticeContext';
 import { useTranslation, SUPPORTED_LANGUAGES, type LanguageCode } from '../i18n';
 import { loginAccount, registerAccount } from '../services/apiClient';
 import { BrandLogo } from '../components/BrandLogo';
+import { CinematicBackdrop } from '../components/CinematicBackdrop';
 import {
   Mail,
   Lock,
@@ -34,21 +35,23 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
   const { t, language, setLanguage } = useTranslation();
 
   const [mode, setMode] = useState<'login' | 'signup'>(initialMode);
-  const [email, setEmail] = useState(() => {
-    try {
-      return localStorage.getItem('suchnasetu_last_email') || 'diwakarbhardwaj477@gmail.com';
-    } catch {
-      return 'diwakarbhardwaj477@gmail.com';
-    }
-  });
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [rememberMe, setRememberMe] = useState(true);
+  const [rememberMe, setRememberMe] = useState(false);
 
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successNotice, setSuccessNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.removeItem('suchnasetu_last_email');
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const handleReturn = () => {
     if (onComplete) {
@@ -92,7 +95,7 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
       if (res.user) {
         setCurrentUser(res.user);
         try {
-          localStorage.setItem('suchnasetu_last_email', cleanEmail);
+          localStorage.removeItem('suchnasetu_last_email');
         } catch {
           // ignore
         }
@@ -144,7 +147,7 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
       if (res.user) {
         setCurrentUser(res.user);
       }
-      setSuccessNotice('Account created successfully! Welcome to SochnaSetu AI.');
+      setSuccessNotice('Account created successfully! Welcome to SuchnaSetu AI.');
       setTimeout(() => {
         handleReturn();
       }, 700);
@@ -160,14 +163,15 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
   return (
     <div
       data-view="auth-page"
-      className={`auth-page-root min-h-screen w-full flex flex-col overflow-x-hidden font-sans selection:bg-[#08785D] selection:text-white pb-12 transition-colors duration-200 ${
+      className={`auth-page-root relative min-h-screen w-full flex flex-col overflow-x-hidden font-sans selection:bg-[#08785D] selection:text-white pb-12 transition-colors duration-200 ${
         theme === 'dark'
-          ? 'bg-[#0B1220] text-[#E8EEF7]'
-          : 'bg-gradient-to-br from-[#F5F8FA] via-white to-[#E8F7F0]/30 text-[#12233D]'
+          ? 'theme-dark bg-[#071426] text-[#E8EEF7]'
+          : 'bg-gradient-to-br from-[#F4F8FC] via-white to-[#E8F7F0]/40 text-[#12233D]'
       }`}
     >
+      <CinematicBackdrop />
       {/* Top Navigation Bar */}
-      <header className="w-full bg-white/90 dark:bg-[#0F172A]/90 backdrop-blur-md border-b border-[#E1E7EE] dark:border-[#29384D] sticky top-0 z-30 px-3 sm:px-8 py-2 sm:py-3.5 shadow-xs">
+      <header className="glass-panel w-full backdrop-blur-md border-b border-[#E1E7EE] dark:border-[#1E3A5F] sticky top-0 z-30 px-3 sm:px-8 py-2 sm:py-3.5 shadow-xs">
         <div className="max-w-6xl mx-auto flex items-center justify-between gap-2 sm:gap-4">
           <BrandLogo size="md" />
 
@@ -221,18 +225,18 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
       </header>
 
       {/* Main Content Area */}
-      <main className="flex-1 max-w-xl w-full mx-auto p-3 sm:p-6 my-auto flex flex-col justify-center animate-fadeIn bg-transparent">
-        <div className="auth-card bg-white dark:bg-[#111C2F] rounded-2xl sm:rounded-3xl border border-[#E1E7EE] dark:border-[#29384D] shadow-xl sm:shadow-2xl overflow-hidden p-4 sm:p-8 space-y-5 sm:space-y-6">
+      <main className="relative z-10 flex-1 max-w-xl w-full mx-auto p-3 sm:p-6 my-auto flex flex-col justify-center animate-fadeIn bg-transparent">
+        <div className="auth-card rounded-2xl border border-[#E2E8F0] dark:border-[#263449] bg-white dark:bg-[#111C2F] shadow-sm overflow-hidden p-6 sm:p-8 space-y-6">
           {/* Header Strip & Badge */}
-          <div className="text-center space-y-2">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-[#E8F7F0] text-[#08785D] border border-[#B7E7D2]">
+          <div className="text-center space-y-2.5">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-[#ECFDF5] text-[#08785D] border border-[#B7E7D2]">
               <ShieldCheck className="w-3.5 h-3.5 text-[#08785D]" />
               <span>{t('secureCitizenAccess') || 'Zero PII • Offline-First Civic Access'}</span>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-[#12233D] tracking-tight">
+            <h1 className="text-2xl sm:text-3xl font-bold text-[#0F172A] tracking-tight">
               {mode === 'login' ? (t('loginTitle') || 'Sign In to SuchnaSetu AI') : (t('signupTitle') || 'Create Citizen Account')}
             </h1>
-            <p className="text-xs sm:text-sm text-[#526176] max-w-md mx-auto">
+            <p className="text-sm text-[#475569] max-w-md mx-auto leading-relaxed">
               {mode === 'login'
                 ? (t('loginSubtitle') || 'Access your saved notices, action checklists, and verified deadlines across sessions.')
                 : (t('signupSubtitle') || 'Create an account to isolate your civic intelligence, weekly actions, and preferences.')}
@@ -247,6 +251,7 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
               aria-selected={mode === 'login'}
               onClick={() => {
                 setMode('login');
+                setPassword('');
                 setError(null);
                 setSuccessNotice(null);
               }}
@@ -265,6 +270,7 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
               aria-selected={mode === 'signup'}
               onClick={() => {
                 setMode('signup');
+                setPassword('');
                 setError(null);
                 setSuccessNotice(null);
               }}
@@ -311,7 +317,7 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
                     type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="citizen@example.gov.in"
+                    placeholder="Enter your email"
                     required
                     disabled={isLoading}
                     autoComplete="email"
@@ -333,7 +339,7 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
                     type={showPassword ? 'text' : 'password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••"
+                    placeholder="Enter your password"
                     required
                     disabled={isLoading}
                     autoComplete="current-password"
@@ -420,7 +426,7 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
                     type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="citizen@example.gov.in"
+                    placeholder="Enter your email"
                     required
                     disabled={isLoading}
                     autoComplete="email"
@@ -442,7 +448,7 @@ export const AuthPageView: React.FC<AuthPageViewProps> = ({
                     type={showPassword ? 'text' : 'password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••"
+                    placeholder="Enter your password"
                     required
                     disabled={isLoading}
                     autoComplete="new-password"

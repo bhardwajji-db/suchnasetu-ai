@@ -17,6 +17,8 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Download,
+  ExternalLink,
 } from 'lucide-react';
 
 export const OriginalNoticeViewerModal: React.FC = () => {
@@ -25,6 +27,7 @@ export const OriginalNoticeViewerModal: React.FC = () => {
     closeOriginalNoticeModal,
     rawNoticeText,
     uploadedImage,
+    originalSource,
     ocrResult,
     reviewHighlight,
     clearReviewHighlight,
@@ -32,8 +35,28 @@ export const OriginalNoticeViewerModal: React.FC = () => {
   } = useNotice();
 
   const { t } = useTranslation();
-  const [activeTab, setActiveTab] = useState<'text' | 'image'>(uploadedImage ? 'image' : 'text');
+  const isPdfSource = originalSource?.format === 'pdf' && Boolean(originalSource?.url);
+  const isImageSource = Boolean(
+    originalSource?.url &&
+      ['png', 'jpg', 'jpeg', 'webp', 'tif', 'tiff'].includes((originalSource.format || '').toLowerCase())
+  );
+  const resolvedImageSrc = uploadedImage || (isImageSource ? originalSource!.url : null);
+  const [activeTab, setActiveTab] = useState<'pdf' | 'text' | 'image'>(
+    isPdfSource ? 'pdf' : resolvedImageSrc ? 'image' : 'text'
+  );
   const [prevHighlight, setPrevHighlight] = useState(reviewHighlight);
+  const [prevSourceUrl, setPrevSourceUrl] = useState(originalSource?.url);
+
+  if (originalSource?.url !== prevSourceUrl) {
+    setPrevSourceUrl(originalSource?.url);
+    if (isPdfSource) {
+      setActiveTab('pdf');
+    } else if (resolvedImageSrc) {
+      setActiveTab('image');
+    } else {
+      setActiveTab('text');
+    }
+  }
 
   if (reviewHighlight !== prevHighlight) {
     setPrevHighlight(reviewHighlight);
@@ -176,7 +199,6 @@ export const OriginalNoticeViewerModal: React.FC = () => {
   };
 
   const lines = rawNoticeText ? rawNoticeText.split('\n') : [];
-  const lineCount = lines.length;
   const wordCount = rawNoticeText ? rawNoticeText.trim().split(/\s+/).filter(Boolean).length : 0;
   const charCount = rawNoticeText ? rawNoticeText.length : 0;
 
@@ -295,46 +317,96 @@ export const OriginalNoticeViewerModal: React.FC = () => {
               <FileText className="w-4 h-4" />
             </div>
             <div>
-              <h2 id="original-notice-title" className="text-sm font-bold text-[#12233D] flex items-center gap-2">
-                {t('originalNoticeModalTitle') || 'Original Notice Document Viewer'}
-                {uploadedImage && (
+              <h2 id="original-notice-title" className="text-sm font-bold text-[#0F172A] flex items-center gap-2 flex-wrap">
+                {originalSource?.title || t('originalNoticeModalTitle') || 'Original Notice Document Viewer'}
+                {originalSource?.kind === 'demo' && (
+                  <span className="text-[10px] font-bold uppercase bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE] px-1.5 py-0.5 rounded">
+                    DEMO
+                  </span>
+                )}
+                {originalSource?.kind === 'uploaded' && (
+                  <span className="text-[10px] font-bold uppercase bg-[#ECFDF5] text-[#08785D] border border-[#B7E7D2] px-1.5 py-0.5 rounded">
+                    Your Uploaded Document
+                  </span>
+                )}
+                {uploadedImage && !originalSource && (
                   <span className="text-[10px] font-mono uppercase bg-[#E8F7F0] text-[#08785D] border border-[#B7E7D2] px-1.5 py-0.5 rounded font-semibold">
                     {t('ocrScanned') || 'OCR Scanned'}
                   </span>
                 )}
               </h2>
-              <p className="text-[11px] text-[#526176]">
-                {t('sourceReference') || 'Ground-truth source reference'} • {wordCount} words • {charCount} chars • {lineCount} lines
+              <p className="text-[11px] text-[#475569]">
+                {originalSource?.filename ? `${originalSource.filename} • ${(originalSource.format || 'file').toUpperCase()} • ` : ''}
+                {t('sourceReference') || 'Ground-truth source reference'} • {wordCount} words • {charCount} chars
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            {uploadedImage && (
-              <div className="flex items-center rounded-lg bg-slate-100 border border-[#E1E7EE] p-0.5">
+          <div className="flex items-center gap-2 flex-wrap justify-end">
+            {(isPdfSource || resolvedImageSrc) && (
+              <div className="flex items-center rounded-lg bg-slate-100 border border-[#E2E8F0] p-0.5">
+                {isPdfSource && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('pdf')}
+                    className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
+                      activeTab === 'pdf' ? 'bg-[#08785D] text-white' : 'text-[#475569] hover:text-[#0F172A]'
+                    }`}
+                    aria-pressed={activeTab === 'pdf'}
+                  >
+                    <FileText className="w-3 h-3" />
+                    <span>Original PDF</span>
+                  </button>
+                )}
+                {resolvedImageSrc && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('image')}
+                    className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
+                      activeTab === 'image' ? 'bg-[#08785D] text-white' : 'text-[#475569] hover:text-[#0F172A]'
+                    }`}
+                    aria-pressed={activeTab === 'image'}
+                  >
+                    <ImageIcon className="w-3 h-3" />
+                    {t('imageMode') || 'Image'}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setActiveTab('text')}
                   className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
-                    activeTab === 'text' ? 'bg-[#08785D] text-white shadow-xs' : 'text-[#526176] hover:text-[#12233D]'
+                    activeTab === 'text' ? 'bg-[#08785D] text-white' : 'text-[#475569] hover:text-[#0F172A]'
                   }`}
                   aria-pressed={activeTab === 'text'}
                 >
                   <FileText className="w-3 h-3" />
-                  {t('textMode') || 'Text'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('image')}
-                  className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition cursor-pointer ${
-                    activeTab === 'image' ? 'bg-[#08785D] text-white shadow-xs' : 'text-[#526176] hover:text-[#12233D]'
-                  }`}
-                  aria-pressed={activeTab === 'image'}
-                >
-                  <ImageIcon className="w-3 h-3" />
-                  {t('imageMode') || 'Image'}
+                  {t('textMode') || 'Extracted Text'}
                 </button>
               </div>
+            )}
+
+            {originalSource?.url && (
+              <>
+                <a
+                  href={originalSource.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#0F172A] bg-white border border-[#CBD5E1] hover:bg-[#F8FAFC] transition"
+                  title="Open original file in new tab"
+                >
+                  <ExternalLink className="w-3.5 h-3.5 text-[#08785D]" />
+                  <span className="hidden sm:inline">New Tab</span>
+                </a>
+                <a
+                  href={originalSource.url}
+                  download={originalSource.filename || 'notice'}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#08785D] bg-[#ECFDF5] border border-[#B7E7D2] hover:bg-[#D1FAE5] transition"
+                  title="Download original file"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Download</span>
+                </a>
+              </>
             )}
 
             {/* Document Zoom Controls */}
@@ -591,7 +663,15 @@ export const OriginalNoticeViewerModal: React.FC = () => {
             highContrast ? 'bg-[#0B132B]' : 'bg-[#F8FAFC]'
           }`}
         >
-          {activeTab === 'image' && uploadedImage ? (
+          {activeTab === 'pdf' && isPdfSource && originalSource?.url ? (
+            <div className="w-full h-[65vh] rounded-xl overflow-hidden border border-[#E2E8F0] bg-white">
+              <iframe
+                src={originalSource.url}
+                title={originalSource.title || originalSource.filename || 'Original PDF Notice'}
+                className="w-full h-full border-0"
+              />
+            </div>
+          ) : activeTab === 'image' && resolvedImageSrc ? (
             <div className="w-full h-full min-h-[50vh] max-h-[65vh] overflow-auto flex items-center justify-center p-2">
               <div
                 style={{
@@ -604,7 +684,7 @@ export const OriginalNoticeViewerModal: React.FC = () => {
               >
                 <div className="relative inline-block max-w-full">
                   <img
-                    src={uploadedImage}
+                    src={resolvedImageSrc || ''}
                     alt="Original scanned notice preview"
                     onLoad={(e) => {
                       const img = e.currentTarget;

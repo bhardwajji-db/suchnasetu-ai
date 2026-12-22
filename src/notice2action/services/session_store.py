@@ -57,8 +57,28 @@ class SessionStore:
         safe_id = "".join(c for c in session_id if c.isalnum() or c in "-_")
         return self.storage_dir / f"{safe_id}.json"
 
+    def _use_database_backend(self) -> bool:
+        import os
+        return os.getenv("SESSION_BACKEND", "file").strip().lower() == "database"
+
+    def _get_durable_store(self):
+        from notice2action.storage.db import get_db
+        from notice2action.storage.durable_state import DurableSessionStore
+
+        db_inst = get_db()
+        durable = getattr(db_inst, "_durable_session_store", None)
+        if durable is None:
+            durable = DurableSessionStore(db_inst)
+            setattr(db_inst, "_durable_session_store", durable)
+        return durable
+
     def create_session(self, initial_data: Optional[Dict[str, Any]] = None) -> SessionState:
         """Creates a new isolated session."""
+        if self._use_database_backend():
+            data = dict(initial_data or {})
+            session = SessionState(**data)
+            saved = self._get_durable_store().create_session(session.model_dump())
+            return SessionState(**saved)
         with self._lock:
             data = initial_data or {}
             session = SessionState(**data)
@@ -67,9 +87,12 @@ class SessionStore:
             return session
 
     def get_session(self, session_id: str) -> Optional[SessionState]:
-        """Retrieves a session by ID from memory or disk."""
+        """Retrieves a session by ID from memory, database, or disk."""
         if not session_id:
             return None
+        if self._use_database_backend():
+            saved = self._get_durable_store().get_session(session_id)
+            return SessionState(**saved) if saved else None
 
         with self._lock:
             # 1. Check memory cache
@@ -91,6 +114,17 @@ class SessionStore:
 
     def update_session(self, session_id: str, updates: Dict[str, Any]) -> Optional[SessionState]:
         """Applies updates to an existing session."""
+        if self._use_database_backend():
+            durable = self._get_durable_store()
+            existing = durable.get_session(session_id)
+            if not existing:
+                seed = dict(updates)
+                seed["session_id"] = session_id
+                session = SessionState(**seed)
+                saved = durable.create_session(session.model_dump())
+                return SessionState(**saved)
+            saved = durable.update_session(session_id, updates)
+            return SessionState(**saved)
         with self._lock:
             session = self.get_session(session_id)
             if not session:
@@ -108,7 +142,9 @@ class SessionStore:
             return session
 
     def delete_session(self, session_id: str) -> bool:
-        """Deletes a session from memory and disk."""
+        """Deletes a session from memory, database, or disk."""
+        if self._use_database_backend():
+            return self._get_durable_store().delete_session(session_id)
         with self._lock:
             if session_id in self._memory_cache:
                 del self._memory_cache[session_id]
@@ -144,6 +180,34 @@ class SessionStore:
         except Exception:
             # Fallback: keep in-memory only if disk write fails
             pass
+
+    def cleanup_expired_sessions(
+        self,
+        unowned_max_age_seconds: int = 7 * 24 * 3600,
+        owned_max_age_seconds: int = 30 * 24 * 3600,
+    ) -> int:
+        """Safely prunes expired disk or database sessions by TTL without deleting active user sessions."""
+        if self._use_database_backend():
+            return self._get_durable_store().cleanup_expired_sessions()
+        if not self.storage_dir.exists():
+            return 0
+        now = time.time()
+        removed = 0
+        with self._lock:
+            for p in self.storage_dir.glob("*.json"):
+                try:
+                    data = json.loads(p.read_text(encoding="utf-8"))
+                    updated_at = float(data.get("updated_at") or data.get("created_at") or p.stat().st_mtime)
+                    has_owner = bool((data.get("metadata") or {}).get("owner_id"))
+                    ttl = owned_max_age_seconds if has_owner else unowned_max_age_seconds
+                    if now - updated_at > ttl:
+                        sid = data.get("session_id") or p.stem
+                        self._memory_cache.pop(sid, None)
+                        p.unlink(missing_ok=True)
+                        removed += 1
+                except Exception:
+                    continue
+        return removed
 
 
 # Global singleton instance

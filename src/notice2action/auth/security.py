@@ -89,3 +89,25 @@ def generate_secure_code(digits: int = 6) -> str:
     max_val = (10 ** digits) - 1
     code = secrets.randbelow(max_val - min_val + 1) + min_val
     return str(code)
+
+
+def create_signed_guest_id() -> tuple[str, str]:
+    """Generate a cryptographically random guest ID and its HMAC-signed cookie value."""
+    raw_id = secrets.token_urlsafe(18)
+    key = get_auth_secret_key().encode("utf-8")
+    sig = hmac.new(key, raw_id.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+    return raw_id, f"{raw_id}.{sig}"
+
+
+def verify_signed_guest_id(cookie_value: Optional[str]) -> Optional[str]:
+    """Verify an HMAC-signed guest cookie and return the raw guest ID if valid."""
+    if not cookie_value or "." not in cookie_value:
+        return None
+    raw_id, sig = cookie_value.rsplit(".", 1)
+    if not raw_id or len(raw_id) < 12 or not sig:
+        return None
+    key = get_auth_secret_key().encode("utf-8")
+    expected_sig = hmac.new(key, raw_id.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+    if hmac.compare_digest(expected_sig, sig):
+        return raw_id
+    return None

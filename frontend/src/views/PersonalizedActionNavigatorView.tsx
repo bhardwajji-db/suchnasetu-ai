@@ -116,7 +116,7 @@ export const PersonalizedActionNavigatorView: React.FC = () => {
 
   if (!rawNoticeText) {
     return (
-      <div className="bg-white border border-[#E1E7EE] rounded-2xl p-12 text-center space-y-4 shadow-xs">
+      <div className="glass-panel border rounded-2xl p-12 text-center space-y-4 shadow-xs">
         <div className="w-12 h-12 rounded-xl bg-[#E8F7F0] border border-[#B7E7D2] text-[#08785D] flex items-center justify-center mx-auto">
           <Compass className="w-6 h-6" />
         </div>
@@ -182,7 +182,7 @@ export const PersonalizedActionNavigatorView: React.FC = () => {
 
       {/* Progress & Document Overview Banner */}
       {actionPlan && (
-        <div className="bg-white border border-[#E1E7EE] rounded-2xl p-5 shadow-xs space-y-3">
+        <div className="glass-panel border rounded-2xl p-5 shadow-xs space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
               <span className="text-[10px] font-bold uppercase tracking-wider text-[#08785D] block">

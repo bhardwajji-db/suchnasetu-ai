@@ -65,6 +65,14 @@ def get_client_ip(request: Request) -> str:
     return client_host
 
 
+def _attach_admin_flag(user: Dict[str, Any]) -> Dict[str, Any]:
+    """Populates is_admin based on configured ADMIN_EMAILS."""
+    email_l = (user.get("email") or "").lower()
+    if email_l and email_l in getattr(config, "admin_emails", []):
+        user["is_admin"] = True
+    return user
+
+
 async def get_current_user(request: Request) -> Dict[str, Any]:
     """
     Dependency enforcing that the request is strictly authenticated.
@@ -84,7 +92,7 @@ async def get_current_user(request: Request) -> Dict[str, Any]:
             detail="Session expired or invalid. Please sign in again."
         )
 
-    return user
+    return _attach_admin_flag(user)
 
 
 async def get_optional_current_user(request: Request) -> Optional[Dict[str, Any]]:
@@ -106,21 +114,35 @@ async def get_current_user_or_guest(request: Request) -> Dict[str, Any]:
     if token:
         user = auth_service.get_user_by_session_token(token)
         if user:
-            return user
+            return _attach_admin_flag(user)
 
-    # Guest user: attach identity context and remaining quota metadata.
-    # Note: notice analysis rate limit is enforced specifically at analysis time (/api/analyze)
-    # so that OCR extraction, preview, and read endpoints are never blocked by analysis quota.
+    # Guest user: use HMAC-signed HttpOnly random guest cookie for NAT/per-browser isolation.
+    from notice2action.auth.security import create_signed_guest_id, verify_signed_guest_id
+
     client_ip = get_client_ip(request)
-    allowed, remaining = auth_service.check_guest_rate_limit(client_ip, increment=False)
+    guest_cookie = request.cookies.get("suchnasetu_guest_id") if hasattr(request, "cookies") else None
+    verified_guest_id = verify_signed_guest_id(guest_cookie)
+    has_guest_cookie = bool(verified_guest_id)
+    if not verified_guest_id:
+        verified_guest_id, signed_val = create_signed_guest_id()
+        if hasattr(request, "state"):
+            request.state.new_guest_cookie = signed_val
+
+    guest_uid = f"guest_{verified_guest_id}"
+    allowed, remaining = auth_service.check_guest_rate_limit(
+        client_ip,
+        increment=False,
+        guest_id=guest_uid if has_guest_cookie else None,
+    )
 
     return {
-        "id": f"guest_{hash(client_ip) % 1000000}",
+        "id": guest_uid,
         "email": None,
         "name": "Guest Citizen",
         "is_verified": False,
         "created_at": "",
         "is_guest": True,
+        "has_guest_cookie": has_guest_cookie,
         "client_ip": client_ip,
         "guest_remaining": remaining
     }
@@ -212,10 +234,9 @@ def _is_request_https(request: Request) -> bool:
 
     headers = getattr(request, "headers", {})
     proto = (headers.get("X-Forwarded-Proto") or headers.get("x-forwarded-proto")) if hasattr(headers, "get") else None
-    if proto and str(proto).lower() == "https":
-        return True
 
-    client_host = request.client.host if request.client else "127.0.0.1"
+    client = getattr(request, "client", None)
+    client_host = client.host if client and hasattr(client, "host") else "127.0.0.1"
     trusted_proxies = set(getattr(config, "trusted_proxies", ["127.0.0.1", "::1", "localhost", "testclient"]))
 
     if client_host in trusted_proxies:
@@ -307,6 +328,30 @@ async def get_current_account(current_user: Dict[str, Any] = Depends(get_current
         created_at=current_user["created_at"],
         is_guest=False
     )
+
+
+@router.get("/session")
+async def get_session_status(request: Request):
+    """Non-error session probe for frontend bootstrap (never leaks secrets; /me stays strictly 401)."""
+    token = _extract_session_token(request)
+    if not token:
+        return {"authenticated": False, "user": None}
+    user = auth_service.get_user_by_session_token(token)
+    if not user:
+        return {"authenticated": False, "user": None}
+    user = _attach_admin_flag(user)
+    return {
+        "authenticated": True,
+        "user": UserPublic(
+            id=user["id"],
+            email=user["email"],
+            name=user["name"],
+            username=user.get("name"),
+            is_verified=True,
+            created_at=user["created_at"],
+            is_guest=False,
+        ).model_dump(),
+    }
 
 
 @router.post("/forgot-password", response_model=AuthResponse)

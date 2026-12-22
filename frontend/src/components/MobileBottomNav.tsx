@@ -2,10 +2,10 @@ import React from 'react';
 import { useNotice } from '../context/NoticeContext';
 import { useTranslation } from '../i18n';
 import {
-  LayoutDashboard,
-  FileText,
-  Search,
+  Home,
+  UploadCloud,
   ListTodo,
+  MessageSquare,
   Menu,
 } from 'lucide-react';
 
@@ -13,34 +13,19 @@ export const MobileBottomNav: React.FC = () => {
   const { activeTab, setActiveTab, toggleMobileMenu, isMobileMenuOpen } = useNotice();
   const { t } = useTranslation();
 
-  const getNavLabel = (id: number) => {
-    switch (id) {
-      case 0:
-        return t('mobileNavHome') || 'Home';
-      case 1:
-        return t('mobileNavIngest') || 'Ingest';
-      case 2:
-        return t('mobileNavFacts') || 'Facts';
-      case 3:
-        return t('mobileNavActions') || 'Actions';
-      default:
-        return t('mobileNavMore') || 'More';
-    }
-  };
-
   const navButtons = [
-    { id: 0, label: getNavLabel(0), icon: LayoutDashboard },
-    { id: 1, label: getNavLabel(1), icon: FileText },
-    { id: 2, label: getNavLabel(2), icon: Search },
-    { id: 3, label: getNavLabel(3), icon: ListTodo },
+    { id: 0, label: 'Home', icon: Home },
+    { id: 1, label: 'Upload', icon: UploadCloud },
+    { id: 3, label: 'Tasks', icon: ListTodo },
+    { id: 6, label: 'Ask AI', icon: MessageSquare },
   ];
 
-  const isMoreActive = activeTab >= 4;
+  const isMoreActive = ![0, 1, 3, 6].includes(activeTab);
 
   return (
     <nav
       aria-label="Mobile Bottom Navigation"
-      className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#E1E7EE] px-1 py-1 flex items-center justify-around shadow-lg select-none"
+      className="glass-panel md:hidden fixed bottom-0 left-0 right-0 z-30 border-t px-1 py-1 flex items-center justify-around shadow-lg select-none"
     >
       {navButtons.map((btn) => {
         const Icon = btn.icon;
@@ -74,12 +59,13 @@ export const MobileBottomNav: React.FC = () => {
       <button
         type="button"
         onClick={toggleMobileMenu}
+        aria-expanded={isMobileMenuOpen}
         className={`flex flex-col items-center justify-center flex-1 py-1 px-1 rounded-xl transition cursor-pointer ${
           isMobileMenuOpen || isMoreActive
             ? 'text-[#08785D] font-bold'
             : 'text-[#68778B] hover:text-[#12233D]'
         }`}
-        aria-label="Open full tool menu"
+        aria-label={isMoreActive ? 'Open full tool menu (secondary tool active)' : 'Open full tool menu'}
       >
         <div
           className={`p-1 rounded-lg transition ${
@@ -88,8 +74,8 @@ export const MobileBottomNav: React.FC = () => {
         >
           <Menu className="w-4 h-4" />
         </div>
-        <span className="text-[10px] tracking-tight mt-0.5 truncate max-w-[55px]">
-          {isMoreActive ? (t('mobileNavMoreActive') || 'More (Active)') : (t('mobileNavMenu') || 'Menu')}
+        <span className="text-[10px] tracking-tight mt-0.5 whitespace-nowrap">
+          {isMoreActive ? (t('mobileNavMore') || 'More') : (t('mobileNavMenu') || 'Menu')}
         </span>
       </button>
     </nav>

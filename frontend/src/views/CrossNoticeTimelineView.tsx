@@ -149,7 +149,7 @@ export const CrossNoticeTimelineView: React.FC = () => {
           }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
         >
-          <div className="bg-white border border-[#E1E7EE] rounded-2xl p-6 w-full max-w-xl space-y-4 shadow-2xl">
+          <div className="glass-panel border rounded-2xl p-6 w-full max-w-xl space-y-4 shadow-2xl">
             <h2 id="add-notice-modal-title" className="text-sm font-bold text-[#12233D] flex items-center gap-2">
               <FileText className="w-4 h-4 text-[#08785D]" />
               <span>Add Notice to Workspace</span>
@@ -255,7 +255,7 @@ export const CrossNoticeTimelineView: React.FC = () => {
       {/* Main Grid: Registered Notices & Relationships */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left Column: Workspace Notices Registry */}
-        <div className="bg-white border border-[#E1E7EE] rounded-2xl p-5 space-y-4 lg:col-span-1 shadow-xs">
+        <div className="glass-panel border rounded-2xl p-5 space-y-4 lg:col-span-1 shadow-xs">
           <div className="flex items-center justify-between pb-3 border-b border-[#E1E7EE]">
             <h2 className="text-xs font-bold uppercase tracking-wider text-[#12233D] flex items-center gap-1.5">
               <FileText className="w-4 h-4 text-[#08785D]" />
@@ -306,7 +306,7 @@ export const CrossNoticeTimelineView: React.FC = () => {
         {/* Right Column: Relationships Graph & Chronological Timeline */}
         <div className="space-y-6 lg:col-span-2">
           {/* Inter-document Relationships */}
-          <div className="bg-white border border-[#E1E7EE] rounded-2xl p-5 space-y-4 shadow-xs">
+          <div className="glass-panel border rounded-2xl p-5 space-y-4 shadow-xs">
             <h2 className="text-xs font-bold uppercase tracking-wider text-[#12233D] flex items-center gap-1.5 pb-3 border-b border-[#E1E7EE]">
               <GitBranch className="w-4 h-4 text-[#08785D]" />
               <span>Inter-Notice Relationship Graph</span>
@@ -389,7 +389,7 @@ export const CrossNoticeTimelineView: React.FC = () => {
           </div>
 
           {/* Chronological Timeline */}
-          <div className="bg-white border border-[#E1E7EE] rounded-2xl p-5 space-y-4 shadow-xs">
+          <div className="glass-panel border rounded-2xl p-5 space-y-4 shadow-xs">
             <h2 className="text-xs font-bold uppercase tracking-wider text-[#12233D] flex items-center gap-1.5 pb-3 border-b border-[#E1E7EE]">
               <Calendar className="w-4 h-4 text-[#08785D]" />
               <span>Chronological Event Evolution</span>

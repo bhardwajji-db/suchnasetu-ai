@@ -2,8 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { useNotice } from '../context/NoticeContext';
 import { useTranslation } from '../i18n';
 import {
-  LayoutDashboard,
-  FileText,
+  Home,
+  UploadCloud,
   Search,
   ListTodo,
   GitCompare,
@@ -13,20 +13,18 @@ import {
   Settings,
   Sparkles,
   RotateCcw,
-  Activity,
   ChevronDown,
-  ChevronUp,
+  ChevronRight,
   Compass,
   Layers,
   BookOpen,
   X,
   LogIn,
   LogOut,
-  Briefcase,
-  Cpu,
-  Sliders,
   Palette,
   User,
+  Bell,
+  FolderOpen,
 } from 'lucide-react';
 
 export const Sidebar: React.FC = () => {
@@ -39,7 +37,6 @@ export const Sidebar: React.FC = () => {
     samples,
     loadSampleFixture,
     resetSession,
-    systemHealth,
     structuredNotice,
     history,
     currentUser,
@@ -47,10 +44,13 @@ export const Sidebar: React.FC = () => {
     openAuthPage,
     theme,
     setTheme,
+    unreadNotificationsCount,
   } = useNotice();
 
   const [selectedSample, setSelectedSample] = useState<string>('sample_scholarship_notice.txt');
-  const [showDiagnostics, setShowDiagnostics] = useState<boolean>(false);
+  const [showMoreFeatures, setShowMoreFeatures] = useState<boolean>(() =>
+    [2, 4, 5, 7, 8, 11].includes(activeTab)
+  );
 
   // Close mobile drawer on Escape key
   useEffect(() => {
@@ -63,43 +63,46 @@ export const Sidebar: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isMobileMenuOpen, setIsMobileMenuOpen]);
 
-  const navGroups = [
+  const primaryNavItems = [
+    { id: 0, label: 'Home', icon: Home },
+    { id: 9, label: 'My Notices', icon: FolderOpen, badge: history.length > 0 ? `${history.length}` : undefined },
+    { id: 1, label: 'Upload Notice', icon: UploadCloud },
+    { id: 3, label: 'My Tasks & Deadlines', icon: ListTodo, badge: structuredNotice ? 'Ready' : undefined },
+    { id: 6, label: 'Ask AI', icon: MessageSquare },
+  ];
+
+  const moreFeatureItems: Array<{
+    key: string;
+    id: number;
+    label: string;
+    icon: typeof Search;
+    badge?: string;
+    onClick?: () => void;
+  }> = [
+    { key: 'facts', id: 2, label: 'Grounded Facts', icon: Search, badge: structuredNotice ? 'Verified' : undefined },
+    { key: 'summary', id: 3, label: 'Summary & Actions', icon: ListTodo },
+    { key: 'revision', id: 4, label: 'Revision Ledger', icon: GitCompare },
+    { key: 'eligibility', id: 5, label: 'Eligibility Check', icon: UserCheck },
+    { key: 'qa', id: 6, label: 'Follow-up Q&A', icon: MessageSquare },
+    { key: 'navigator', id: 7, label: 'Action Navigator', icon: Compass },
+    { key: 'timeline', id: 8, label: 'Multi-Notice Timeline', icon: Layers },
+    { key: 'history', id: 9, label: 'Notice History', icon: History },
+    { key: 'demos', id: 11, label: 'Demo Library', icon: BookOpen },
     {
-      title: 'Workspace',
-      groupIcon: Briefcase,
-      items: [
-        { id: 0, label: t('navDashboard') || 'Dashboard', icon: LayoutDashboard },
-        { id: 1, label: t('navIngestion') || '1. Ingestion & OCR', icon: FileText },
-        { id: 2, label: t('navFacts') || '2. Grounded Facts', icon: Search, badge: structuredNotice ? '8 Facts' : undefined },
-        { id: 3, label: t('navSummary') || '3. Summary & Actions', icon: ListTodo, badge: structuredNotice ? 'Ready' : undefined },
-      ],
+      key: 'notifications',
+      id: 0,
+      label: 'Notifications',
+      icon: Bell,
+      badge: unreadNotificationsCount > 0 ? `${unreadNotificationsCount}` : undefined,
+      onClick: () => {
+        setActiveTab(0);
+        setIsMobileMenuOpen(false);
+        setTimeout(() => {
+          document.getElementById('notification-center-section')?.scrollIntoView({ behavior: 'smooth' });
+        }, 120);
+      },
     },
-    {
-      title: 'Intelligence',
-      groupIcon: Cpu,
-      items: [
-        { id: 4, label: t('navRevision') || '4. Revision Ledger', icon: GitCompare, badge: 'Impact' },
-        { id: 5, label: t('navEligibility') || '5. Eligibility Check', icon: UserCheck, badge: 'Rules' },
-        { id: 6, label: t('navQA') || '6. Follow-Up Q&A', icon: MessageSquare },
-        { id: 7, label: t('navActionNavigator') || '7. Action Navigator', icon: Compass, badge: 'Roadmap' },
-        { id: 8, label: t('navTimeline') || '8. Multi-Notice Timeline', icon: Layers, badge: 'Graph' },
-      ],
-    },
-    {
-      title: 'Library',
-      groupIcon: BookOpen,
-      items: [
-        { id: 9, label: t('navHistory') || 'Notice History', icon: History, badge: history.length > 0 ? `${history.length}` : undefined },
-        { id: 11, label: t('navDemoLibrary') || '11. Demo Library', icon: BookOpen, badge: '32 Demos' },
-      ],
-    },
-    {
-      title: 'Preferences',
-      groupIcon: Sliders,
-      items: [
-        { id: 10, label: t('navSettings') || 'Settings & Health', icon: Settings },
-      ],
-    },
+    { key: 'settings-health', id: 10, label: 'Settings & Health', icon: Settings },
   ];
 
   const handleSelectTab = (id: number) => {
@@ -121,51 +124,116 @@ export const Sidebar: React.FC = () => {
 
   const renderSidebarContent = () => (
     <>
-      <div className="p-4 space-y-6">
-        {/* Grouped Navigation: Workspace, Intelligence, Library, Preferences */}
-        <div className="space-y-4">
-          {navGroups.map((group) => (
-            <div key={group.title}>
-              <span className="text-[10px] font-bold uppercase tracking-wider text-[#68778B] mb-1.5 px-1 flex items-center gap-1.5">
-                <group.groupIcon className="w-3 h-3 text-[#68778B]" />
-                <span>{group.title}</span>
-              </span>
-              <nav className="space-y-1">
-                {group.items.map((item) => {
+      <div className="p-4 space-y-5">
+        {/* Primary Beginner-Friendly Navigation */}
+        <div className="space-y-1.5">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-[#68778B] px-2 block">
+            Workspace
+          </span>
+          <nav className="space-y-1" aria-label="Main Navigation">
+          {primaryNavItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleSelectTab(item.id)}
+                aria-current={isActive ? 'page' : undefined}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-[13px] font-medium transition-colors cursor-pointer ${
+                  isActive
+                    ? 'nav-active-glow font-semibold text-white'
+                    : 'text-[#475569] hover:bg-[#F1F5F9] hover:text-[#0F172A]'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 truncate">
+                  <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-[#68778B]'}`} />
+                  <span className="truncate">{item.label}</span>
+                </div>
+                {item.badge && (
+                  <span
+                    className={`text-[10px] font-mono uppercase px-1.5 py-0.5 rounded-md shrink-0 ${
+                      isActive
+                        ? 'bg-[#06664E] text-[#E8F7F0]'
+                        : 'bg-white text-[#08785D] border border-[#B7E7D2]'
+                    }`}
+                  >
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+
+          {/* Expandable More Features Group */}
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={() => setShowMoreFeatures((prev) => !prev)}
+              aria-expanded={showMoreFeatures}
+              className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold text-[#526176] hover:bg-[#E8F7F0] hover:text-[#08785D] transition cursor-pointer"
+            >
+              <div className="flex items-center gap-2.5 truncate">
+                <Layers className="w-4 h-4 shrink-0 text-[#68778B]" />
+                <span className="truncate">More Features</span>
+              </div>
+              {showMoreFeatures ? (
+                <ChevronDown className="w-3.5 h-3.5 text-[#68778B] shrink-0" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5 text-[#68778B] shrink-0" />
+              )}
+            </button>
+
+            {showMoreFeatures && (
+              <div className="mt-1 ml-2 pl-2 border-l border-[#E1E7EE] space-y-0.5">
+                {moreFeatureItems.map((item) => {
                   const Icon = item.icon;
-                  const isActive = activeTab === item.id;
+                  const isActive = item.key !== 'notifications' && activeTab === item.id;
                   return (
                     <button
-                      key={item.id}
+                      key={item.key}
                       type="button"
-                      onClick={() => handleSelectTab(item.id)}
-                      className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                      onClick={() => (item.onClick ? item.onClick() : handleSelectTab(item.id))}
+                      aria-current={isActive ? 'page' : undefined}
+                      className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition cursor-pointer ${
                         isActive
-                          ? 'bg-[#08785D] text-white shadow-xs font-bold'
-                          : 'text-[#526176] hover:bg-[#E8F7F0] hover:text-[#08785D]'
+                          ? 'bg-[#E8F7F0] text-[#08785D] font-bold'
+                          : 'text-[#526176] hover:bg-[#F8FAFC] hover:text-[#08785D]'
                       }`}
                     >
-                      <div className="flex items-center gap-2.5 truncate">
-                        <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-[#68778B]'}`} />
+                      <div className="flex items-center gap-2 truncate">
+                        <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-[#08785D]' : 'text-[#68778B]'}`} />
                         <span className="truncate">{item.label}</span>
                       </div>
                       {item.badge && (
-                        <span
-                          className={`text-[10px] font-mono uppercase px-1.5 py-0.5 rounded-md shrink-0 ${
-                            isActive
-                              ? 'bg-[#06664E] text-[#E8F7F0]'
-                              : 'bg-white text-[#08785D] border border-[#B7E7D2]'
-                          }`}
-                        >
+                        <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-white text-[#08785D] border border-[#B7E7D2] shrink-0">
                           {item.badge}
                         </span>
                       )}
                     </button>
                   );
                 })}
-              </nav>
+              </div>
+            )}
+          </div>
+
+          {/* Settings */}
+          <button
+            type="button"
+            onClick={() => handleSelectTab(10)}
+            aria-current={activeTab === 10 ? 'page' : undefined}
+            className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+              activeTab === 10
+                ? 'nav-active-glow font-bold text-white'
+                : 'text-[#526176] hover:bg-[#E8F7F0] hover:text-[#08785D]'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 truncate">
+              <Settings className={`w-4 h-4 shrink-0 ${activeTab === 10 ? 'text-white' : 'text-[#68778B]'}`} />
+              <span className="truncate">Settings</span>
             </div>
-          ))}
+          </button>
+          </nav>
         </div>
 
         {/* Quick Demo Notices Group */}
@@ -179,11 +247,11 @@ export const Sidebar: React.FC = () => {
           <button
             type="button"
             onClick={handleCompetitionDemo}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-[#08785D] to-[#06664E] hover:from-[#06664E] hover:to-[#054E3C] shadow-xs cursor-pointer transition-all"
+            className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-[13px] font-semibold text-[#08785D] bg-[#ECFDF5] hover:bg-[#D1FAE5] border border-[#B7E7D2] cursor-pointer transition-colors"
             title="Load the official UPSC National Scholarship evaluation notice"
           >
-            <Sparkles className="w-3.5 h-3.5 text-white" />
-            <span>{t('competitionDemo') || 'Competition Demo (UPSC)'}</span>
+            <Sparkles className="w-3.5 h-3.5 text-[#08785D]" />
+            <span>{t('competitionDemo') || 'Try Sample Notice'}</span>
           </button>
 
           {/* Sample Fixtures Dropdown */}
@@ -233,7 +301,7 @@ export const Sidebar: React.FC = () => {
       </div>
 
       {/* Account / Citizen Identity Entry */}
-      <div className="p-3 bg-white border-t border-[#E1E7EE] space-y-2">
+      <div className="p-3 bg-transparent border-t border-[#E1E7EE] space-y-2">
         <span className="text-[10px] font-bold uppercase tracking-wider text-[#68778B] px-1 flex items-center gap-1.5">
           <User className="w-3 h-3 text-[#68778B]" />
           <span>Account</span>
@@ -242,19 +310,19 @@ export const Sidebar: React.FC = () => {
           <div className="space-y-2">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-8 h-8 rounded-full bg-gradient-to-br from-[#08785D] to-[#06664E] text-white flex items-center justify-center font-bold text-xs shrink-0 shadow-xs">
-                {(currentUser.name || currentUser.email || 'C')[0].toUpperCase()}
+                {(currentUser.name || 'C')[0].toUpperCase()}
               </div>
               <div className="flex flex-col min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">
-                  <span className="text-xs font-bold text-[#12233D] truncate max-w-[100px]" title={currentUser.name}>
+                  <span className="text-xs font-bold text-[#12233D] truncate max-w-[100px]" title={currentUser.name || 'Citizen'}>
                     {currentUser.name || 'Citizen'}
                   </span>
                   <span className="text-[9px] font-bold text-[#08785D] bg-[#E8F7F0] border border-[#B7E7D2] px-1 py-0.2 rounded-sm shrink-0">
                     Verified
                   </span>
                 </div>
-                <span className="text-[10px] text-[#68778B] truncate font-mono" title={currentUser.email}>
-                  {currentUser.email}
+                <span className="text-[10px] text-[#68778B] truncate">
+                  Personal Workspace
                 </span>
               </div>
             </div>
@@ -318,7 +386,7 @@ export const Sidebar: React.FC = () => {
       </div>
 
       {/* Appearance / Theme Selector */}
-      <div className="p-3 bg-white border-t border-[#E1E7EE] space-y-2">
+      <div className="p-3 bg-transparent border-t border-[#E1E7EE] space-y-2">
         <span className="text-[11px] font-bold uppercase tracking-wider text-[#68778B] px-1 flex items-center gap-1.5">
           <Palette className="w-3 h-3 text-[#68778B]" />
           <span>Appearance / Theme</span>
@@ -365,61 +433,32 @@ export const Sidebar: React.FC = () => {
           </button>
         </div>
       </div>
-
-      {/* Diagnostics Accordion / Status Footer */}
-      <div className="p-3 bg-white border-t border-[#E1E7EE] space-y-2">
-        <button
-          type="button"
-          onClick={() => setShowDiagnostics(!showDiagnostics)}
-          className="w-full flex items-center justify-between text-xs font-medium text-[#526176] hover:text-[#12233D] px-1 py-1 cursor-pointer"
-        >
-          <div className="flex items-center gap-1.5">
-            <Activity className="w-3.5 h-3.5 text-[#08785D]" />
-            <span>{t('status') || 'Preflight Diagnostics'}</span>
-          </div>
-          {showDiagnostics ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
-        </button>
-
-        {showDiagnostics && (
-          <div className="text-[11px] space-y-1 bg-[#F8FAFC] p-2.5 rounded-lg border border-[#E1E7EE] font-mono">
-            <div className="flex justify-between items-center">
-              <span className="text-[#68778B]">{t('ollamaDaemon')}:</span>
-              <span className={systemHealth?.ollama_connected ? 'text-[#08785D] font-bold' : 'text-[#92500A]'}>
-                {systemHealth?.ollama_connected ? t('connected') : (systemHealth === null ? 'Checking...' : t('offlineMock'))}
-              </span>
-            </div>
-            <div className="flex justify-between items-center">
-              <span className="text-[#68778B]">{t('tesseractOcr')}:</span>
-              <span className={systemHealth?.tesseract_available ? 'text-[#08785D] font-bold' : 'text-[#92500A]'}>
-                {systemHealth?.tesseract_available ? t('installed') : (systemHealth === null ? 'Checking...' : t('unavailable'))}
-              </span>
-            </div>
-            <div className="flex justify-between items-center">
-              <span className="text-[#68778B]">Inference:</span>
-              <span className={systemHealth?.is_ready_for_inference ? 'text-[#08785D] font-bold' : 'text-[#92500A]'}>
-                {systemHealth?.is_ready_for_inference ? 'Ready' : 'Degraded'}
-              </span>
-            </div>
-            <div className="flex justify-between items-center">
-              <span className="text-[#68778B]">{t('modelLabel')}:</span>
-              <span className="text-[#12233D] truncate max-w-[110px]" title={systemHealth?.model_name}>
-                {systemHealth?.model_name || 'gemma4:latest'}
-              </span>
-            </div>
-          </div>
-        )}
-
-        <div className="text-[10px] text-center text-[#68778B] pt-1">
-          HackDay 2026 • PS02 Team
-        </div>
-      </div>
     </>
   );
 
   return (
     <>
-      {/* Desktop / Large Screen Docked Sidebar */}
-      <aside className="hidden md:flex flex-col w-64 lg:w-68 bg-[#F8FAFC] border-r border-[#E1E7EE] justify-between h-[calc(100vh-61px)] overflow-y-auto shrink-0 shadow-xs">
+      {/* Desktop / Large Screen Docked Full-Height Stitch Sidebar */}
+      <aside className="glass-panel hidden md:flex md:sticky md:top-0 flex-col w-64 xl:w-72 border-r justify-between h-screen overflow-y-auto shrink-0 shadow-xs">
+        <div className="px-4 pt-4 pb-2 flex items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => handleSelectTab(0)}
+            className="flex items-center gap-2.5 text-left cursor-pointer focus:outline-hidden w-full"
+          >
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#10B981] to-[#0D9488] flex items-center justify-center shadow-lg shadow-[#0D9488]/30 border border-[#16D9F5]/30 font-black text-white text-lg shrink-0">
+              स
+            </div>
+            <div className="flex flex-col leading-tight min-w-0">
+              <span className="text-base font-extrabold tracking-tight text-[#12233D] truncate">
+                Suchna<span className="text-[#08785D]">Setu</span> AI
+              </span>
+              <span className="text-[11px] font-medium text-[#526176] truncate">
+                Notice-to-Action
+              </span>
+            </div>
+          </button>
+        </div>
         {renderSidebarContent()}
       </aside>
 
@@ -434,7 +473,7 @@ export const Sidebar: React.FC = () => {
           />
 
           {/* Slide-over Panel */}
-          <aside className="relative z-10 w-72 max-w-[85vw] bg-[#F8FAFC] border-r border-[#E1E7EE] flex flex-col justify-between h-full overflow-y-auto shadow-2xl animate-in slide-in-from-left duration-200">
+          <aside className="glass-panel relative z-10 w-72 max-w-[85vw] border-r flex flex-col justify-between h-full overflow-y-auto shadow-2xl animate-in slide-in-from-left duration-200">
             {/* Drawer Header */}
             <div className="flex items-center justify-between p-3.5 border-b border-[#E1E7EE] bg-white shrink-0">
               <div className="flex items-center gap-2">

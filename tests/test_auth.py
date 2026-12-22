@@ -164,7 +164,7 @@ def test_login_success_and_session_cookie():
     db = get_db()
     conn = db.get_connection()
     with conn:
-        conn.execute("UPDATE users SET is_verified = 1 WHERE email = ?", (email,))
+        conn.execute("UPDATE users SET is_verified = TRUE WHERE email = ?", (email,))
 
     resp = client.post("/api/auth/login", json={
         "email": email,
@@ -206,7 +206,7 @@ def test_logout_revokes_session():
     db = get_db()
     conn = db.get_connection()
     with conn:
-        conn.execute("UPDATE users SET is_verified = 1 WHERE email = ?", (email,))
+        conn.execute("UPDATE users SET is_verified = TRUE WHERE email = ?", (email,))
 
     login_resp = client.post("/api/auth/login", json={
         "email": email,
@@ -251,7 +251,7 @@ def test_reset_password_with_code():
     db = get_db()
     conn = db.get_connection()
     with conn:
-        conn.execute("UPDATE users SET is_verified = 1 WHERE email = ?", (email,))
+        conn.execute("UPDATE users SET is_verified = TRUE WHERE email = ?", (email,))
 
     # Request password recovery
     client.post("/api/auth/forgot-password", json={"email": email, "method": "code"})
@@ -346,7 +346,7 @@ def test_recovery_code_excessive_attempts_lockout():
     db = get_db()
     conn = db.get_connection()
     with conn:
-        conn.execute("UPDATE users SET is_verified = 1 WHERE email = ?", (email,))
+        conn.execute("UPDATE users SET is_verified = TRUE WHERE email = ?", (email,))
 
     client.post("/api/auth/forgot-password", json={"email": email, "method": "code"})
 
@@ -381,7 +381,7 @@ def test_password_reset_revokes_active_sessions_immediately():
     db = get_db()
     conn = db.get_connection()
     with conn:
-        conn.execute("UPDATE users SET is_verified = 1 WHERE email = ?", (email,))
+        conn.execute("UPDATE users SET is_verified = TRUE WHERE email = ?", (email,))
 
     login_resp = client.post("/api/auth/login", json={
         "email": email,
@@ -439,7 +439,7 @@ def test_api_responses_never_expose_tokens_or_hashes():
     db = get_db()
     conn = db.get_connection()
     with conn:
-        conn.execute("UPDATE users SET is_verified = 1 WHERE email = ?", (email,))
+        conn.execute("UPDATE users SET is_verified = TRUE WHERE email = ?", (email,))
 
     login_resp = client.post("/api/auth/login", json={"email": email, "password": "Password123#Citizen"})
     login_text = login_resp.text.lower()
@@ -458,7 +458,7 @@ def test_resend_verification_cooldown():
     })
     db = get_db()
     with db.get_connection() as conn:
-        conn.execute("UPDATE users SET is_verified = 0 WHERE email = ?", (email,))
+        conn.execute("UPDATE users SET is_verified = FALSE WHERE email = ?", (email,))
 
     # First resend
     client.post("/api/auth/resend-verification", json={"email": email})
@@ -510,7 +510,8 @@ def test_ocr_endpoint_never_blocked_by_notice_analysis_quota(monkeypatch):
     db = get_db()
     with db.get_connection() as conn:
         conn.execute(
-            "INSERT OR REPLACE INTO rate_limits (key, count, window_start) VALUES (?, 10, ?)",
+            "INSERT INTO rate_limits (key, count, window_start) VALUES (?, 10, ?) "
+            "ON CONFLICT(key) DO UPDATE SET count = excluded.count, window_start = excluded.window_start",
             ("guest_limit:testclient", time.time())
         )
 

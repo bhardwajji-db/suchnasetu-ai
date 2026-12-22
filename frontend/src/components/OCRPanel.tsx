@@ -296,6 +296,19 @@ export const OCRPanel: React.FC = () => {
               <option value="hin">Hindi (hin)</option>
               <option value="hin+eng">Bilingual (Hindi + English - Hybrid Fusion)</option>
               <option value="mr">Marathi (mr)</option>
+              <option value="bn">Bengali (ben)</option>
+              <option value="ta">Tamil (tam)</option>
+              <option value="te">Telugu (tel)</option>
+              <option value="kn">Kannada (kan)</option>
+              <option value="ml">Malayalam (mal)</option>
+              <option value="gu">Gujarati (guj)</option>
+              <option value="pa">Punjabi (pan)</option>
+              <option value="or">Odia (ori)</option>
+              <option value="as">Assamese (asm)</option>
+              <option value="ur">Urdu (urd)</option>
+              <option value="ne">Nepali (nep)</option>
+              <option value="sa">Sanskrit (san)</option>
+              <option value="sd">Sindhi (snd)</option>
             </select>
           </div>
 

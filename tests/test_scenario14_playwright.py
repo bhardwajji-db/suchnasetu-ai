@@ -16,7 +16,7 @@ FRONTEND_URL = "http://127.0.0.1:5173"
 BACKEND_URL = "http://127.0.0.1:8000"
 
 
-def _probe_url(url: str, timeout: float = 1.0) -> bool:
+def _probe_url(url: str, timeout: float = 3.0) -> bool:
     try:
         with urllib.request.urlopen(url, timeout=timeout) as resp:
             return resp.status in [200, 404]
@@ -27,22 +27,23 @@ def _probe_url(url: str, timeout: float = 1.0) -> bool:
 @pytest.fixture(scope="module", autouse=True)
 def ensure_servers_running():
     spawned = []
-    backend_up = _probe_url(f"{BACKEND_URL}/api/health")
+    backend_up = _probe_url(f"{BACKEND_URL}/healthz")
     frontend_up = _probe_url(FRONTEND_URL)
 
     if not backend_up:
         proc = subprocess.Popen(
-            [sys.executable, "-m", "uvicorn", "notice2action.api.server:app", "--port", "8000", "--host", "127.0.0.1"],
+            [sys.executable, "-m", "uvicorn", "notice2action.api.server:app", "--app-dir", "src", "--port", "8000", "--host", "127.0.0.1"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
         spawned.append(proc)
 
     if not frontend_up:
+        import shutil
+        npm_bin = shutil.which("npm.cmd") or shutil.which("npm") or "npm"
         proc = subprocess.Popen(
-            ["npm", "run", "dev", "--", "--host", "127.0.0.1", "--port", "5173"],
+            [npm_bin, "run", "dev", "--", "--host", "127.0.0.1", "--port", "5173"],
             cwd="frontend",
-            shell=True,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -51,7 +52,7 @@ def ensure_servers_running():
     deadline = time.time() + 25
     ready = False
     while time.time() < deadline:
-        if _probe_url(f"{BACKEND_URL}/api/health") and _probe_url(FRONTEND_URL):
+        if _probe_url(f"{BACKEND_URL}/healthz") and _probe_url(FRONTEND_URL):
             ready = True
             break
         time.sleep(0.5)
@@ -60,8 +61,11 @@ def ensure_servers_running():
     yield
     for p in spawned:
         try:
-            p.terminate()
-            p.wait(timeout=3)
+            if sys.platform == "win32":
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            else:
+                p.terminate()
+                p.wait(timeout=3)
         except Exception:
             try:
                 p.kill()

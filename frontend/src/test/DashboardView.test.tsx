@@ -153,11 +153,15 @@ describe('DashboardView Upgraded Redesign Component', () => {
       expect(screen.getByText(/Welcome back, Dev Citizen/i)).toBeInTheDocument();
     });
 
-    // 4 Summary Metric Cards
-    expect(screen.getByText(/Saved Notices/i)).toBeInTheDocument();
-    expect(screen.getAllByText(/Pending Actions/i).length).toBeGreaterThan(0);
+    // No visible email address on the dashboard
+    expect(screen.queryByText(/citizen@example\.gov\.in/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Understand your notices\. Know your next step\./i)).toBeInTheDocument();
+
+    // 4 Simple Summary Metric Cards
+    expect(screen.getByText(/My Notices/i)).toBeInTheDocument();
+    expect(screen.getByText(/Pending Tasks/i)).toBeInTheDocument();
     expect(screen.getAllByText(/Upcoming Deadlines/i).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/Notifications/i).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Recent Activity \/ Notifications/i)).toBeInTheDocument();
 
     // Verify metric counts (at least one metric has count 2)
     expect(screen.getAllByText('2').length).toBeGreaterThan(0);
@@ -196,6 +200,7 @@ describe('DashboardView Upgraded Redesign Component', () => {
 
     await waitFor(() => {
       expect(screen.getByText(/Action Plan & Checklist/i)).toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: /Mark task/i }).length).toBeGreaterThan(0);
     });
 
     const checkboxes = screen.getAllByRole('button', { name: /Mark task/i });

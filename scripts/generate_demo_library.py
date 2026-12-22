@@ -51,41 +51,76 @@ def create_docx_file(dest_path: Path, title: str, paragraphs: list[str]) -> None
         zf.writestr('word/document.xml', doc_xml)
 
 
+_PLAYWRIGHT_CTX = None
+
+
+def _get_browser_page():
+    global _PLAYWRIGHT_CTX
+    if _PLAYWRIGHT_CTX is None:
+        from playwright.sync_api import sync_playwright
+        pw = sync_playwright().start()
+        try:
+            browser = pw.chromium.launch(channel="msedge", headless=True)
+        except Exception:
+            browser = pw.chromium.launch(headless=True)
+        page = browser.new_page(viewport={"width": 900, "height": 1100}, device_scale_factor=2)
+        _PLAYWRIGHT_CTX = (pw, browser, page)
+    return _PLAYWRIGHT_CTX[2]
+
+
 def create_image_file(dest_path: Path, title: str, lines: list[str], format_type: str = "PNG") -> None:
+    import html as _html
     dest_path.parent.mkdir(parents=True, exist_ok=True)
     width, height = 900, 1100
-    img = Image.new("RGB", (width, height), color=(255, 255, 255))
-    draw = ImageDraw.Draw(img)
+    full_blob = title + "\n" + "\n".join(lines)
+    has_arabic = any("\u0600" <= ch <= "\u06FF" for ch in full_blob)
+    body_dir = "rtl" if has_arabic else "ltr"
 
-    draw.rectangle([(20, 20), (width - 20, height - 20)], outline=(30, 41, 59), width=2)
-    draw.rectangle([(24, 24), (width - 24, 90)], fill=(241, 245, 249))
-
-    draw.text((40, 40), title, fill=(15, 23, 42))
-    draw.text((40, 65), "SYNTHETIC DEMO NOTICE — FOR HACK DAY 2026 PS02 EVALUATION ONLY", fill=(100, 116, 139))
-
-    y = 120
+    body_html_parts = []
     for line in lines:
-        if y > height - 60:
-            break
         if line.startswith("==="):
-            draw.line([(40, y + 10), (width - 40, y + 10)], fill=(203, 213, 225), width=1)
-            y += 20
+            body_html_parts.append('<hr style="border:none;border-top:1px solid #cbd5e1;margin:12px 0;" />')
         else:
-            draw.text((40, y), line, fill=(30, 41, 59))
-            y += 28
+            esc = _html.escape(line)
+            body_html_parts.append(f'<div style="margin:8px 0;font-size:17px;line-height:1.45;color:#1e293b;">{esc}</div>')
+
+    html_doc = f"""<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8" /></head>
+<body style="margin:0;padding:0;background:#ffffff;font-family:'Nirmala UI','Tahoma','Segoe UI',sans-serif;">
+  <div style="width:{width}px;min-height:{height}px;box-sizing:border-box;padding:20px;background:#ffffff;">
+    <div style="border:2px solid #1e293b;min-height:{height - 40}px;box-sizing:border-box;padding:0;">
+      <div style="background:#f1f5f9;padding:16px 20px;border-bottom:1px solid #cbd5e1;">
+        <div style="font-size:18px;font-weight:700;color:#0f172a;">{_html.escape(title)}</div>
+        <div style="font-size:13px;color:#64748b;margin-top:4px;">SYNTHETIC DEMO NOTICE — FOR HACK DAY 2026 PS02 EVALUATION ONLY</div>
+      </div>
+      <div dir="{body_dir}" style="padding:22px 24px;">
+        {''.join(body_html_parts)}
+      </div>
+    </div>
+  </div>
+</body>
+</html>"""
+
+    page = _get_browser_page()
+    page.set_content(html_doc, wait_until="load")
+    png_bytes = page.screenshot(clip={"x": 0, "y": 0, "width": width, "height": height})
+    img = Image.open(BytesIO(png_bytes)).convert("RGB")
 
     save_kwargs = {}
     fmt = format_type.upper()
     if fmt in ["JPG", "JPEG"]:
         fmt = "JPEG"
-        save_kwargs["quality"] = 92
+        save_kwargs["quality"] = 95
     elif fmt in ["TIFF", "TIF"]:
         fmt = "TIFF"
+        save_kwargs["compression"] = "tiff_lzw"
     elif fmt == "WEBP":
         fmt = "WEBP"
-        save_kwargs["quality"] = 90
+        save_kwargs["quality"] = 95
     elif fmt == "PDF":
         fmt = "PDF"
+        save_kwargs["resolution"] = 150.0
 
     img.save(dest_path, format=fmt, **save_kwargs)
 

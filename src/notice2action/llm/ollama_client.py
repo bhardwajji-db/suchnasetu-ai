@@ -56,7 +56,7 @@ class OllamaClient(BaseLLMClient):
     def check_health(self) -> Dict[str, Any]:
         """Checks if Ollama is responsive and if the model is loaded."""
         try:
-            resp = requests.get(f"{self.base_url}/api/tags", timeout=5)
+            resp = requests.get(f"{self.base_url}/api/tags", timeout=2.5)
             if resp.status_code != 200:
                 raise OllamaConnectionError(
                     f"Ollama server returned HTTP {resp.status_code} at {self.base_url}"
@@ -87,7 +87,7 @@ class OllamaClient(BaseLLMClient):
     def get_loaded_models(self) -> List[Dict[str, Any]]:
         """Queries Ollama /api/ps to retrieve loaded models and resource allocation."""
         try:
-            resp = requests.get(f"{self.base_url}/api/ps", timeout=5.0)
+            resp = requests.get(f"{self.base_url}/api/ps", timeout=2.5)
             if resp.status_code == 200:
                 return resp.json().get("models", [])
             return []
@@ -136,6 +136,12 @@ class OllamaClient(BaseLLMClient):
                         f"Upstream Ollama gateway error (HTTP {resp.status_code}): {resp.text}"
                     )
                 if resp.status_code != 200:
+                    lower_err = (resp.text or "").lower()
+                    if any(k in lower_err for k in ("memory", "out of memory", "oom", "allocate", "cuda")):
+                        raise OllamaModelError(
+                            f"Ollama ran out of memory/VRAM while running '{self.model}'. "
+                            f"Free system memory or unload unused models before retrying. ({resp.text[:200]})"
+                        )
                     raise OllamaClientError(
                         f"Ollama inference error (HTTP {resp.status_code}): {resp.text}"
                     )

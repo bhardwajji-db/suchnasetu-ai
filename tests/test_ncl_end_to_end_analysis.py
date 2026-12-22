@@ -6,6 +6,7 @@ ensuring robust multi-line quote parsing, six core field extraction, and full UI
 
 import json
 from pathlib import Path
+import pytest
 from fastapi.testclient import TestClient
 
 from notice2action.api.server import app
@@ -52,6 +53,7 @@ Hope this helps!"""
     assert "Northern Coalfields Limited" in parsed["issuing_authority"]["evidence_quote"]
 
 
+@pytest.mark.live
 def test_ncl_notice_analysis_api_pipeline():
     """Executes /api/analyze with real NCL notification text and validates all dimensions."""
     client = TestClient(app)

@@ -1,10 +1,8 @@
-version: "3.8"
-
 # ==============================================================================
 # SochnaSetu AI — Production Multi-Container Orchestration
 # Services:
 #   1. suchnasetu-app (FastAPI backend + React 19 SPA on port 8000)
-#   2. ollama (Local-first AI LLM inference engine on port 11434)
+#   2. ollama (Local-first AI LLM inference engine on loopback 127.0.0.1:11434)
 # ==============================================================================
 
 services:
@@ -13,7 +11,7 @@ services:
     container_name: sochnasetu-ollama
     restart: unless-stopped
     ports:
-      - "11434:11434"
+      - "127.0.0.1:11434:11434"
     volumes:
       - ollama_models:/root/.ollama
     healthcheck:
@@ -46,13 +44,22 @@ services:
       - APP_ENV=production
       - HOST=0.0.0.0
       - PORT=8000
+      - AUTH_SECRET_KEY=${AUTH_SECRET_KEY:?Set a strong >=16-char AUTH_SECRET_KEY in .env}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-http://localhost:8000,http://127.0.0.1:8000}
+      - CORS_ALLOW_PAGES_DEV=${CORS_ALLOW_PAGES_DEV:-false}
+      - AUTH_COOKIE_SECURE=${AUTH_COOKIE_SECURE:-false}
+      - AUTH_COOKIE_SAMESITE=${AUTH_COOKIE_SAMESITE:-lax}
+      - ADMIN_EMAILS=${ADMIN_EMAILS:-}
+      - DATABASE_PATH=/app/data/suchnasetu.db
+      - UPLOADS_DIR=/app/data/uploads
+      - SESSION_STORAGE_DIR=/app/data/sessions
       - OLLAMA_BASE_URL=http://ollama:11434
       - OLLAMA_MODEL=gemma4:latest
       - LOG_LEVEL=INFO
     volumes:
       - suchnasetu_data:/app/data
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:8000/api/health || exit 1"]
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/healthz || exit 1"]
       interval: 20s
       timeout: 5s
       retries: 3

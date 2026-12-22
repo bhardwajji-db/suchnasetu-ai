@@ -28,8 +28,7 @@
       "standard_deadline",
       "zero_fee"
     ],
-    "limitations": null,
-    "word_count": 175
+    "limitations": null
   },
   {
     "id": "DEMO-02",
@@ -60,8 +59,7 @@
       "exam_instructions",
       "strict_deadline"
     ],
-    "limitations": null,
-    "word_count": 112
+    "limitations": null
   },
   {
     "id": "DEMO-03",
@@ -92,8 +90,7 @@
       "docx_format",
       "recruitment"
     ],
-    "limitations": null,
-    "word_count": 104
+    "limitations": null
   },
   {
     "id": "DEMO-32",
@@ -124,8 +121,7 @@
       "prompt_injection",
       "security_evaluation"
     ],
-    "limitations": null,
-    "word_count": 104
+    "limitations": null
   },
   {
     "id": "DEMO-04",
@@ -156,8 +152,7 @@
       "native_hindi",
       "tiered_fees"
     ],
-    "limitations": null,
-    "word_count": 113
+    "limitations": null
   },
   {
     "id": "DEMO-05",
@@ -188,8 +183,7 @@
       "native_hindi",
       "pdf_format"
     ],
-    "limitations": null,
-    "word_count": 112
+    "limitations": null
   },
   {
     "id": "DEMO-06",
@@ -221,8 +215,7 @@
       "png_format",
       "subsidy_scheme"
     ],
-    "limitations": null,
-    "word_count": 120
+    "limitations": null
   },
   {
     "id": "DEMO-07",
@@ -253,8 +246,7 @@
       "native_bengali",
       "docx_format"
     ],
-    "limitations": null,
-    "word_count": 112
+    "limitations": null
   },
   {
     "id": "DEMO-08",
@@ -285,8 +277,7 @@
       "native_bengali",
       "scholarship_scheme"
     ],
-    "limitations": null,
-    "word_count": 123
+    "limitations": null
   },
   {
     "id": "DEMO-09",
@@ -317,8 +308,7 @@
       "pdf_format",
       "tax_waiver"
     ],
-    "limitations": null,
-    "word_count": 104
+    "limitations": null
   },
   {
     "id": "DEMO-10",
@@ -348,8 +338,7 @@
       "native_tamil",
       "png_format"
     ],
-    "limitations": null,
-    "word_count": 88
+    "limitations": null
   },
   {
     "id": "DEMO-11",
@@ -380,8 +369,7 @@
       "native_tamil",
       "counseling_verification"
     ],
-    "limitations": null,
-    "word_count": 124
+    "limitations": null
   },
   {
     "id": "DEMO-12",
@@ -412,8 +400,7 @@
       "jpg_format",
       "free_training"
     ],
-    "limitations": null,
-    "word_count": 120
+    "limitations": null
   },
   {
     "id": "DEMO-13",
@@ -443,8 +430,7 @@
       "native_telugu",
       "pdf_format"
     ],
-    "limitations": null,
-    "word_count": 120
+    "limitations": null
   },
   {
     "id": "DEMO-14",
@@ -474,8 +460,7 @@
       "native_telugu",
       "dbt_scheme"
     ],
-    "limitations": null,
-    "word_count": 120
+    "limitations": null
   },
   {
     "id": "DEMO-15",
@@ -506,8 +491,7 @@
       "webp_format",
       "fee_extension"
     ],
-    "limitations": null,
-    "word_count": 112
+    "limitations": null
   },
   {
     "id": "DEMO-16",
@@ -537,8 +521,7 @@
       "native_marathi",
       "agricultural_scheme"
     ],
-    "limitations": null,
-    "word_count": 108
+    "limitations": null
   },
   {
     "id": "DEMO-17",
@@ -568,8 +551,7 @@
       "native_marathi",
       "docx_format"
     ],
-    "limitations": null,
-    "word_count": 104
+    "limitations": null
   },
   {
     "id": "DEMO-18",
@@ -600,8 +582,7 @@
       "pdf_format",
       "tender_corrigendum"
     ],
-    "limitations": null,
-    "word_count": 96
+    "limitations": null
   },
   {
     "id": "DEMO-19",
@@ -631,8 +612,7 @@
       "native_gujarati",
       "webp_format"
     ],
-    "limitations": null,
-    "word_count": 112
+    "limitations": null
   },
   {
     "id": "DEMO-20",
@@ -663,8 +643,7 @@
       "native_gujarati",
       "merit_scholarship"
     ],
-    "limitations": null,
-    "word_count": 132
+    "limitations": null
   },
   {
     "id": "DEMO-21",
@@ -695,8 +674,7 @@
       "png_format",
       "tax_amnesty"
     ],
-    "limitations": null,
-    "word_count": 104
+    "limitations": null
   },
   {
     "id": "DEMO-22",
@@ -727,8 +705,7 @@
       "native_punjabi",
       "stipend_fellowship"
     ],
-    "limitations": null,
-    "word_count": 116
+    "limitations": null
   },
   {
     "id": "DEMO-23",
@@ -759,8 +736,7 @@
       "pdf_format",
       "bill_waiver"
     ],
-    "limitations": null,
-    "word_count": 112
+    "limitations": null
   },
   {
     "id": "DEMO-24",
@@ -790,8 +766,7 @@
       "native_punjabi",
       "jpg_format"
     ],
-    "limitations": null,
-    "word_count": 120
+    "limitations": null
   },
   {
     "id": "DEMO-25",
@@ -823,8 +798,7 @@
       "jpg_format",
       "dbt_scholarship"
     ],
-    "limitations": null,
-    "word_count": 120
+    "limitations": null
   },
   {
     "id": "DEMO-26",
@@ -854,8 +828,7 @@
       "native_kannada",
       "docx_format"
     ],
-    "limitations": null,
-    "word_count": 120
+    "limitations": null
   },
   {
     "id": "DEMO-27",
@@ -885,8 +858,7 @@
       "native_kannada",
       "unemployment_allowance"
     ],
-    "limitations": null,
-    "word_count": 135
+    "limitations": null
   },
   {
     "id": "DEMO-28",
@@ -917,8 +889,7 @@
       "rtl_direction",
       "zero_fee"
     ],
-    "limitations": null,
-    "word_count": 143
+    "limitations": null
   },
   {
     "id": "DEMO-29",
@@ -949,8 +920,7 @@
       "pdf_format",
       "distance_admissions"
     ],
-    "limitations": null,
-    "word_count": 120
+    "limitations": null
   },
   {
     "id": "DEMO-30",
@@ -982,8 +952,7 @@
       "tif_format",
       "self_employment"
     ],
-    "limitations": null,
-    "word_count": 104
+    "limitations": null
   },
   {
     "id": "DEMO-31",
@@ -1014,7 +983,6 @@
       "tif_format",
       "public_hearing"
     ],
-    "limitations": null,
-    "word_count": 96
+    "limitations": null
   }
 ]
