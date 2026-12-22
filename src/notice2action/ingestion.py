@@ -179,29 +179,29 @@ def extract_text_from_pdf(file_bytes: bytes, target_lang: str = "auto") -> Tuple
                 page_texts.append(p_text)
             continue
 
-        # If digital text is missing or sparse, inspect page scans for OCR fallback
+        # If digital text is missing or sparse, render page bitmap first (preserves PDF orientation/transforms)
         page_ocr_parts: List[str] = []
 
-        # Tier 1: Extract direct embedded full-page scans if available
-        try:
-            for img_idx, img_obj in enumerate(page.images):
-                pil_img = Image.open(BytesIO(img_obj.data)).convert("RGB")
-                ocr_res = extract_text_from_image(pil_img, target_lang=target_lang, page_number=idx)
+        # Tier 1: Render the page bitmap at configured DPI so PDF rotation/CTM transforms are respected
+        rendered_page = _render_pdf_page_to_image(file_bytes, idx, dpi=getattr(config, "pdf_raster_dpi", 300))
+        if rendered_page:
+            try:
+                ocr_res = extract_text_from_image(rendered_page, target_lang=target_lang, page_number=idx)
                 if ocr_res.extracted_text and ocr_res.extracted_text.strip():
                     page_ocr_parts.append(ocr_res.extracted_text.strip())
-        except Exception:
-            pass
+            except Exception:
+                pass
 
-        # Tier 2: If no direct embedded images were readable, render the page bitmap
+        # Tier 2: Fallback to direct embedded page images if page rendering was unavailable or empty
         if not page_ocr_parts:
-            rendered_page = _render_pdf_page_to_image(file_bytes, idx, dpi=getattr(config, "pdf_raster_dpi", 300))
-            if rendered_page:
-                try:
-                    ocr_res = extract_text_from_image(rendered_page, target_lang=target_lang, page_number=idx)
+            try:
+                for img_idx, img_obj in enumerate(page.images):
+                    pil_img = Image.open(BytesIO(img_obj.data)).convert("RGB")
+                    ocr_res = extract_text_from_image(pil_img, target_lang=target_lang, page_number=idx)
                     if ocr_res.extracted_text and ocr_res.extracted_text.strip():
                         page_ocr_parts.append(ocr_res.extracted_text.strip())
-                except Exception:
-                    pass
+            except Exception:
+                pass
 
         if page_ocr_parts:
             scanned_pages_found += 1
@@ -325,7 +325,7 @@ def extract_text_from_docx(file_bytes: bytes) -> str:
     return full_text
 
 
-def ingest_uploaded_file(file_name: str, file_bytes: bytes) -> IngestionResult:
+def ingest_uploaded_file(file_name: str, file_bytes: bytes, target_lang: str = "auto") -> IngestionResult:
     """
     Safely ingests an uploaded file (image, text, PDF, or DOCX).
     Validates file bounds, format integrity, and detects malicious patterns.
@@ -384,7 +384,7 @@ def ingest_uploaded_file(file_name: str, file_bytes: bytes) -> IngestionResult:
 
     elif file_type == "pdf":
         try:
-            pdf_text, is_scanned, warning_note = extract_text_from_pdf(file_bytes)
+            pdf_text, is_scanned, warning_note = extract_text_from_pdf(file_bytes, target_lang=target_lang)
             clean_text = sanitize_input_text(pdf_text)
             warning = detect_prompt_injection(clean_text)
             combined_warning = f"{warning_note}. {warning}" if (warning_note and warning) else (warning_note or warning)

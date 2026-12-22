@@ -22,6 +22,7 @@ export const GroundedQAChat: React.FC = () => {
     speakText,
     openEvidenceInspector,
     selectedLang,
+    setActiveTab,
   } = useNotice();
   const { t } = useTranslation();
 
@@ -49,43 +50,50 @@ export const GroundedQAChat: React.FC = () => {
 
   if (!rawNoticeText.trim()) {
     return (
-      <div className="bg-white border border-[#E1E7EE] rounded-xl p-10 text-center space-y-3 shadow-xs">
-        <div className="w-12 h-12 rounded-xl bg-[#E8F7F0] border border-[#B7E7D2] text-[#08785D] flex items-center justify-center mx-auto">
+      <div className="glass-panel border rounded-2xl p-10 text-center space-y-4 shadow-xs">
+        <div className="w-12 h-12 rounded-xl icon-3d-emerald text-[#08785D] flex items-center justify-center mx-auto">
           <MessageSquare className="w-6 h-6" />
         </div>
         <h3 className="text-base font-bold text-[#12233D]">{t('noNoticeLoadedTitle')}</h3>
         <p className="text-xs text-[#526176] max-w-md mx-auto">
           {t('noNoticeLoadedDesc')}
         </p>
+        <button
+          type="button"
+          onClick={() => setActiveTab(1)}
+          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-[#08785D] hover:bg-[#06664E] transition shadow-xs cursor-pointer"
+        >
+          <span>Upload a Notice</span>
+        </button>
       </div>
     );
   }
 
   return (
-    <div className="bg-white border border-[#E1E7EE] rounded-xl p-6 space-y-5 shadow-xs">
+    <div className="rounded-2xl border border-[#E2E8F0] bg-white p-6 space-y-5">
       <div>
-        <h2 className="text-base font-bold text-[#12233D] flex items-center gap-2">
-          <MessageSquare className="w-4 h-4 text-[#08785D]" />
+        <h2 className="text-lg font-bold text-[#0F172A] flex items-center gap-2">
+          <MessageSquare className="w-5 h-5 text-[#08785D]" />
           {t('qaChatTitle')}
         </h2>
-        <p className="text-xs text-[#526176] mt-0.5">
+        <p className="text-sm text-[#475569] mt-1 leading-relaxed">
           {t('qaChatSubtitle')}
         </p>
       </div>
 
       {/* Suggested Inquiries */}
       <div>
-        <span className="text-[11px] font-bold uppercase tracking-wider text-[#68778B] block mb-2">
-          💡 {t('suggestedInquiries')}
+        <span className="text-xs font-semibold uppercase tracking-wider text-[#64748B] block mb-2.5">
+          {t('suggestedInquiries')}
         </span>
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5">
           {suggestedQuestions.map((s, idx) => (
             <button
               key={idx}
               type="button"
               onClick={() => handleAsk(s.text)}
               disabled={isSubmitting}
-              className="text-left px-3 py-2.5 rounded-xl text-xs font-medium text-[#12233D] bg-[#F8FAFC] hover:bg-[#E8F7F0] border border-[#E1E7EE] hover:border-[#B7E7D2] transition flex items-center justify-between cursor-pointer"
+              className="text-left px-3.5 py-2.5 rounded-xl text-[13px] font-medium text-[#0F172A] bg-[#F8FAFC] hover:bg-[#ECFDF5] border border-[#E2E8F0] hover:border-[#B7E7D2] transition flex items-center justify-between cursor-pointer min-h-[44px]"
             >
               <span>{s.label}</span>
               <Sparkles className="w-3.5 h-3.5 text-[#08785D] shrink-0" />
@@ -100,7 +108,7 @@ export const GroundedQAChat: React.FC = () => {
           e.preventDefault();
           handleAsk(inputQuestion);
         }}
-        className="flex items-center gap-2"
+        className="flex items-center gap-2.5"
       >
         <input
           type="text"
@@ -108,7 +116,7 @@ export const GroundedQAChat: React.FC = () => {
           onChange={(e) => setInputQuestion(e.target.value)}
           aria-label="Ask a question about the notice"
           placeholder={t('qaPlaceholder')}
-          className="flex-1 bg-[#F8FAFC] border border-[#CBD5E1] rounded-xl px-4 py-2.5 text-xs text-[#12233D] placeholder-[#68778B] focus:outline-hidden focus:border-[#08785D] focus:ring-1 focus:ring-[#08785D]"
+          className="flex-1 bg-[#F8FAFC] border border-[#CBD5E1] rounded-xl px-4 py-3 text-[15px] text-[#0F172A] placeholder-[#64748B] focus:outline-hidden focus:border-[#08785D] focus:ring-1 focus:ring-[#08785D] min-h-[46px]"
         />
 
         <VoiceInputButton

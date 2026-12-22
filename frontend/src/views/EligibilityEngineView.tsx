@@ -172,7 +172,7 @@ export const EligibilityEngineView: React.FC = () => {
       {/* Grid: Form & Notice Source */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Left Column: Applicant Profile Form (5 cols) */}
-        <div className="lg:col-span-5 bg-white border border-[#E1E7EE] rounded-xl p-5 space-y-4 shadow-xs">
+        <div className="lg:col-span-5 glass-card-3d border rounded-2xl p-5 space-y-4 shadow-xs">
           <div className="flex items-center justify-between pb-2 border-b border-[#E1E7EE]">
             <h2 className="text-sm font-bold text-[#12233D] flex items-center gap-2">
               <Edit3 className="w-4 h-4 text-[#08785D]" />
@@ -277,7 +277,7 @@ export const EligibilityEngineView: React.FC = () => {
         </div>
 
         {/* Right Column: Notice Text Buffer (7 cols) */}
-        <div className="lg:col-span-7 bg-white border border-[#E1E7EE] rounded-xl p-5 flex flex-col justify-between space-y-3 shadow-xs">
+        <div className="lg:col-span-7 glass-card-3d border rounded-2xl p-5 flex flex-col justify-between space-y-3 shadow-xs">
           <div className="flex items-center justify-between pb-2 border-b border-[#E1E7EE]">
             <span className="text-xs font-bold text-[#12233D]">
               Official Circular Rules Source

@@ -11,7 +11,7 @@ export const GroundedFactsView: React.FC = () => {
 
   if (!structuredNotice) {
     return (
-      <div className="bg-white border border-[#E1E7EE] rounded-2xl p-12 text-center space-y-4 shadow-xs">
+      <div className="glass-panel border rounded-2xl p-12 text-center space-y-4 shadow-xs">
         <div className="w-12 h-12 rounded-xl bg-[#E8F7F0] border border-[#B7E7D2] text-[#08785D] flex items-center justify-center mx-auto">
           <Search className="w-6 h-6" />
         </div>

@@ -4,16 +4,16 @@ import { Header } from '../components/Header';
 import { NoticeProvider } from '../context/NoticeContext';
 
 describe('Header Component', () => {
-  it('renders application branding and PS02 badge', () => {
+  it('renders beginner-friendly branding without technical clutter', () => {
     render(
       <NoticeProvider>
         <Header />
       </NoticeProvider>
     );
 
-    expect(screen.getByText(/Notice-to-Action Accessibility Assistant/i)).toBeInTheDocument();
-    expect(screen.getByText(/PS02/i)).toBeInTheDocument();
-    expect(screen.getByText(/Local Gemma 4/i)).toBeInTheDocument();
+    expect(screen.getByText(/Understand your notices\. Know your next step\./i)).toBeInTheDocument();
+    expect(screen.queryByText(/^PS02$/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Local Gemma 4/i)).not.toBeInTheDocument();
   });
 
   it('renders single unified language selector dropdown and notification access', () => {

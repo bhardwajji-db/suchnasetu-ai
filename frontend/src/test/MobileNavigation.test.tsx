@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import { NoticeProvider, useNotice } from '../context/NoticeContext';
 import { Header } from '../components/Header';
 import { Sidebar } from '../components/Sidebar';
@@ -26,12 +26,13 @@ describe('Mobile Navigation & Responsive Drawer', () => {
       </NoticeProvider>
     );
 
-    expect(screen.getByLabelText('Mobile Bottom Navigation')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Home' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Ingest' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Facts' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Actions' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Open full tool menu' })).toBeInTheDocument();
+    const bottomNav = screen.getByLabelText('Mobile Bottom Navigation');
+    expect(bottomNav).toBeInTheDocument();
+    expect(within(bottomNav).getByRole('button', { name: 'Home' })).toBeInTheDocument();
+    expect(within(bottomNav).getByRole('button', { name: 'Upload' })).toBeInTheDocument();
+    expect(within(bottomNav).getByRole('button', { name: 'Tasks' })).toBeInTheDocument();
+    expect(within(bottomNav).getByRole('button', { name: 'Ask AI' })).toBeInTheDocument();
+    expect(within(bottomNav).getByRole('button', { name: 'Open full tool menu' })).toBeInTheDocument();
   });
 
   it('switches active tab when mobile bottom navigation button is clicked', () => {
@@ -41,8 +42,8 @@ describe('Mobile Navigation & Responsive Drawer', () => {
       </NoticeProvider>
     );
 
-    const ingestBtn = screen.getByRole('button', { name: 'Ingest' });
-    fireEvent.click(ingestBtn);
+    const uploadBtn = screen.getByRole('button', { name: 'Upload' });
+    fireEvent.click(uploadBtn);
 
     expect(screen.getByTestId('active-tab-indicator')).toHaveTextContent('Active Tab: 1');
   });

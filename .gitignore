@@ -126,3 +126,24 @@ logs/
 
 # Python environment & cache ignores (added by environment setup)
 .ipynb_checkpoints/
+
+# Local generated audit snapshots, OCR benchmark corpora, and regional tessdata packs
+audit-report/
+data/ocr_test_archive/
+tests/language_validation/
+tests/real_world_ocr_benchmark/
+tests/real_world_ocr_dataset/
+reports/real_notice_evaluation/
+assets/tessdata/*.traineddata
+!assets/tessdata/eng.traineddata
+!assets/tessdata/hin.traineddata
+!assets/tessdata/osd.traineddata
+
+# Temporary runtime, scratch, and old screenshot outputs (cleanup 2026-12-22)
+.launcher_pids.json
+.tunnel_pids.json
+scratch/
+logs/*.log
+logs/*.err
+logs/active_tunnel_url.txt
+test_reports/

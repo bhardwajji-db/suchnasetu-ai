@@ -330,6 +330,30 @@ async def get_current_account(current_user: Dict[str, Any] = Depends(get_current
     )
 
 
+@router.get("/session")
+async def get_session_status(request: Request):
+    """Non-error session probe for frontend bootstrap (never leaks secrets; /me stays strictly 401)."""
+    token = _extract_session_token(request)
+    if not token:
+        return {"authenticated": False, "user": None}
+    user = auth_service.get_user_by_session_token(token)
+    if not user:
+        return {"authenticated": False, "user": None}
+    user = _attach_admin_flag(user)
+    return {
+        "authenticated": True,
+        "user": UserPublic(
+            id=user["id"],
+            email=user["email"],
+            name=user["name"],
+            username=user.get("name"),
+            is_verified=True,
+            created_at=user["created_at"],
+            is_guest=False,
+        ).model_dump(),
+    }
+
+
 @router.post("/forgot-password", response_model=AuthResponse)
 async def forgot_password(payload: ForgotPasswordRequest, request: Request):
     """Send a password recovery 6-digit code or link."""

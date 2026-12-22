@@ -802,6 +802,14 @@ export const apiClient = {
     return handleResponse<DemoLibraryResponse>(res);
   },
 
+  getDemoFileUrl(id: string): string {
+    return `${BASE_URL}/api/demo-library/${encodeURIComponent(id)}/file`;
+  },
+
+  getDocumentFileUrl(documentId: string): string {
+    return `${BASE_URL}/api/documents/${encodeURIComponent(documentId)}/file`;
+  },
+
   async loadDemoLibraryItem(id: string): Promise<{
     id: string;
     demo_id: string;
@@ -1148,13 +1156,17 @@ export async function resendEmailVerification(email: string): Promise<{
 
 export async function fetchAuthMe(): Promise<UserProfile | null> {
   try {
-    const resp = await apiFetch(`${AUTH_BASE}/me`, {
+    const resp = await apiFetch(`${AUTH_BASE}/session`, {
       method: 'GET',
     });
-    if (resp.status === 401 || !resp.ok) {
+    if (!resp.ok) {
       return null;
     }
-    return await resp.json();
+    const data = await resp.json();
+    if (data && typeof data === 'object' && 'authenticated' in data) {
+      return data.authenticated && data.user ? (data.user as UserProfile) : null;
+    }
+    return data as UserProfile;
   } catch {
     return null;
   }

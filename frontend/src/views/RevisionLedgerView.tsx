@@ -203,7 +203,7 @@ export const RevisionLedgerView: React.FC = () => {
       {/* Input Split Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Notice A: Original */}
-        <div className="bg-white border border-[#E1E7EE] rounded-xl p-4 flex flex-col space-y-2 shadow-xs">
+        <div className="glass-card-3d border rounded-2xl p-4 flex flex-col space-y-2 shadow-xs">
           <div className="flex items-center justify-between">
             <label className="text-xs font-bold text-[#12233D] flex items-center gap-1.5">
               <FileText className="w-4 h-4 text-[#08785D]" />
@@ -221,7 +221,7 @@ export const RevisionLedgerView: React.FC = () => {
         </div>
 
         {/* Notice B: Corrigendum / Revised */}
-        <div className="bg-white border border-[#E1E7EE] rounded-xl p-4 flex flex-col space-y-2 shadow-xs">
+        <div className="glass-card-3d border rounded-2xl p-4 flex flex-col space-y-2 shadow-xs">
           <div className="flex items-center justify-between">
             <label className="text-xs font-bold text-[#12233D] flex items-center gap-1.5">
               <GitCompare className="w-4 h-4 text-[#08785D]" />
@@ -466,7 +466,7 @@ export const RevisionLedgerView: React.FC = () => {
             {filteredEntries.map((entry, idx) => (
               <div
                 key={idx}
-                className="bg-white border border-[#E1E7EE] rounded-xl p-4 space-y-3 hover:border-[#B7E7D2] transition shadow-xs"
+                className="glass-card-3d border rounded-2xl p-4 space-y-3 hover:border-[#B7E7D2] transition shadow-xs"
               >
                 <div className="flex items-center justify-between pb-2 border-b border-[#E1E7EE]">
                   <div className="flex items-center gap-2">

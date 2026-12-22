@@ -25,49 +25,49 @@ export const AnalysisProgressModal: React.FC = () => {
       aria-describedby="analysis-progress-desc"
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
     >
-      <div className="w-full max-w-lg bg-white border border-[#E1E7EE] rounded-2xl p-6 shadow-2xl space-y-5 animate-in fade-in zoom-in-95 duration-150">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-[#E8F7F0] border border-[#B7E7D2] flex items-center justify-center text-[#08785D]">
-            <Cpu className="w-5 h-5 animate-pulse" />
+      <div className="w-full max-w-lg rounded-2xl border border-[#E2E8F0] bg-white p-6 sm:p-7 shadow-xl space-y-5 animate-in fade-in zoom-in-95 duration-150">
+        <div className="flex items-center gap-3.5">
+          <div className="w-11 h-11 rounded-xl bg-[#ECFDF5] border border-[#B7E7D2] flex items-center justify-center text-[#08785D] shrink-0">
+            <Cpu className="w-5 h-5" />
           </div>
           <div>
-            <h3 id="analysis-progress-title" className="text-base font-bold text-[#12233D]">
+            <h3 id="analysis-progress-title" className="text-lg font-bold text-[#0F172A]">
               {t('analyzingNoticeModalTitle')}
             </h3>
-            <p id="analysis-progress-desc" className="text-xs text-[#526176]">
+            <p id="analysis-progress-desc" className="text-sm text-[#475569] mt-0.5">
               {activeProvider === 'ollama' ? t('analyzingNoticeOllamaDesc') : t('analyzingNoticeProviderDesc')}
             </p>
           </div>
         </div>
 
         {/* Progress steps */}
-        <div className="space-y-3 pt-2">
+        <div className="space-y-2.5 pt-1">
           {phases.map((p) => {
             const isDone = analysisPhase > p.num;
             const isCurrent = analysisPhase === p.num;
             return (
               <div
                 key={p.num}
-                className={`flex items-center gap-3 p-3 rounded-xl border transition-all ${
+                className={`flex items-center gap-3 px-4 py-3 rounded-xl border transition-colors ${
                   isDone
-                    ? 'bg-[#E8F7F0] border-[#B7E7D2] text-[#08785D]'
+                    ? 'bg-[#ECFDF5] border-[#B7E7D2] text-[#08785D]'
                     : isCurrent
-                    ? 'bg-[#E8F7F0]/40 border-[#08785D] text-[#08785D] font-bold'
-                    : 'bg-[#F8FAFC] border-[#E1E7EE] text-[#68778B]'
+                    ? 'bg-[#ECFDF5] border-[#08785D] text-[#08785D] font-semibold'
+                    : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#64748B]'
                 }`}
               >
                 <div className="shrink-0">
                   {isDone ? (
-                    <CheckCircle2 className="w-4 h-4 text-[#08785D]" />
+                    <CheckCircle2 className="w-4.5 h-4.5 text-[#08785D]" />
                   ) : isCurrent ? (
-                    <Loader2 className="w-4 h-4 text-[#08785D] animate-spin" />
+                    <Loader2 className="w-4.5 h-4.5 text-[#08785D] animate-spin" />
                   ) : (
-                    <div className="w-4 h-4 rounded-full border border-slate-300 flex items-center justify-center text-[10px] font-mono">
+                    <div className="w-5 h-5 rounded-full border border-slate-300 flex items-center justify-center text-[11px] font-semibold">
                       {p.num}
                     </div>
                   )}
                 </div>
-                <div className="text-xs">{p.title}</div>
+                <div className="text-sm">{p.title}</div>
               </div>
             );
           })}

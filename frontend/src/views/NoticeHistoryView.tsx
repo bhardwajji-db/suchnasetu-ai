@@ -310,7 +310,7 @@ export const NoticeHistoryView: React.FC = () => {
 
       {/* Search and Time-Based Filter Bar */}
       {history.length > 0 && (
-        <div className="bg-white border border-[#E1E7EE] rounded-xl p-4 space-y-3 shadow-xs">
+        <div className="glass-card-3d border rounded-2xl p-4 space-y-3 shadow-xs">
           {/* Search Box */}
           <div className="relative">
             <Search className="w-4 h-4 text-[#68778B] absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -474,7 +474,7 @@ export const NoticeHistoryView: React.FC = () => {
           })}
         </div>
       ) : history.length > 0 ? (
-        <div className="bg-white border border-[#E1E7EE] rounded-2xl p-10 text-center space-y-3 shadow-xs">
+        <div className="glass-panel border rounded-2xl p-10 text-center space-y-3 shadow-xs">
           <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center mx-auto">
             <Search className="w-5 h-5" />
           </div>
@@ -494,7 +494,7 @@ export const NoticeHistoryView: React.FC = () => {
           </button>
         </div>
       ) : (
-        <div className="bg-white border border-[#E1E7EE] rounded-2xl p-12 text-center space-y-4 shadow-xs">
+        <div className="glass-panel border rounded-2xl p-12 text-center space-y-4 shadow-xs">
           <div className="w-12 h-12 rounded-xl bg-[#E8F7F0] border border-[#B7E7D2] text-[#08785D] flex items-center justify-center mx-auto">
             <Bookmark className="w-6 h-6" />
           </div>
@@ -514,7 +514,7 @@ export const NoticeHistoryView: React.FC = () => {
       )}
 
       {/* Persistent Archived Uploads & Original Files (SQLite) */}
-      <div className="bg-white border border-[#E1E7EE] rounded-2xl p-5 space-y-4 shadow-xs">
+      <div className="glass-panel border rounded-2xl p-5 space-y-4 shadow-xs">
         <div className="flex items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-bold text-[#12233D]">

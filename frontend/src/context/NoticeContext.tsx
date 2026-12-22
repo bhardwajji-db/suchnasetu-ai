@@ -61,6 +61,14 @@ export interface SpeechGuidanceState {
   rate: number;
 }
 
+export interface OriginalSourceMeta {
+  kind: 'demo' | 'uploaded';
+  url: string;
+  filename: string;
+  format: string;
+  title?: string;
+}
+
 interface NoticeContextType {
   sessionId: string | null;
   rawNoticeText: string;
@@ -89,6 +97,9 @@ interface NoticeContextType {
   setDetectedLangMeta: (meta: { detected_language: string; confidence: number; is_mixed: boolean } | null) => void;
   documentId: string | null;
   setDocumentId: (id: string | null) => void;
+  originalSource: OriginalSourceMeta | null;
+  setOriginalSource: (src: OriginalSourceMeta | null) => void;
+  openSourcePreview: (src: OriginalSourceMeta) => void;
   reviewSummary: HumanReviewSummary | null;
   setReviewSummary: (summary: HumanReviewSummary | null) => void;
   updateReviewItem: (itemId: string, status: 'pending' | 'corrected' | 'verified' | 'ignored', correctedText?: string) => Promise<void>;
@@ -249,6 +260,7 @@ export const NoticeProvider: React.FC<{ children: React.ReactNode; initialTab?: 
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
   const [ocrResult, setOcrResultState] = useState<OCRResponse | null>(null);
   const [documentId, setDocumentId] = useState<string | null>(null);
+  const [originalSource, setOriginalSource] = useState<OriginalSourceMeta | null>(null);
   const [reviewSummary, setReviewSummary] = useState<HumanReviewSummary | null>(null);
   const [sourceLang, setSourceLang] = useState<string>('auto');
   const [detectedLangMeta, setDetectedLangMeta] = useState<{
@@ -1265,6 +1277,10 @@ export const NoticeProvider: React.FC<{ children: React.ReactNode; initialTab?: 
   );
 
   const openOriginalNoticeModal = useCallback(() => setIsOriginalNoticeOpen(true), []);
+  const openSourcePreview = useCallback((src: OriginalSourceMeta) => {
+    setOriginalSource(src);
+    setIsOriginalNoticeOpen(true);
+  }, []);
   const closeOriginalNoticeModal = useCallback(() => {
     setIsOriginalNoticeOpen(false);
     setReviewHighlight(null);
@@ -1508,6 +1524,16 @@ export const NoticeProvider: React.FC<{ children: React.ReactNode; initialTab?: 
         const lang = demo.source_language || demo.language || 'en';
 
         setRawNoticeText(rawText);
+        setOriginalSource({
+          kind: 'demo',
+          url: apiClient.getDemoFileUrl(demoId),
+          filename: demo.file_path ? demo.file_path.split(/[\\/]/).pop() || demo.title : demo.title,
+          format: (demo.format || '').toLowerCase(),
+          title: demo.title,
+        });
+        if (demo.document_id) {
+          setDocumentId(demo.document_id);
+        }
         setSourceLang(lang);
         setDetectedLangMeta({
           detected_language: lang,
@@ -1594,6 +1620,9 @@ export const NoticeProvider: React.FC<{ children: React.ReactNode; initialTab?: 
         setDetectedLangMeta,
         documentId,
         setDocumentId,
+        originalSource,
+        setOriginalSource,
+        openSourcePreview,
         reviewSummary,
         setReviewSummary,
         updateReviewItem,

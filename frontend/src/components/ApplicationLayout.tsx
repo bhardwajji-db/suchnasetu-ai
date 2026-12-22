@@ -40,17 +40,17 @@ export const ApplicationLayout: React.FC = () => {
 
   const textSizeClass =
     accessibilityPrefs?.textSize === 'extra-large'
-      ? 'text-base'
+      ? 'text-[17px]'
       : accessibilityPrefs?.textSize === 'large'
-      ? 'text-[15px]'
-      : 'text-sm';
+      ? 'text-base'
+      : 'text-[15px]';
 
   const lineSpacingClass =
     accessibilityPrefs?.lineSpacing === 'loose'
       ? 'leading-loose space-y-7'
       : accessibilityPrefs?.lineSpacing === 'relaxed'
       ? 'leading-relaxed'
-      : 'leading-normal';
+      : 'leading-relaxed';
 
   const themeClass = theme === 'dark'
     ? 'theme-dark bg-[#0B1220] text-[#E8EEF7]'
@@ -58,7 +58,7 @@ export const ApplicationLayout: React.FC = () => {
     ? 'bg-slate-900 text-white font-medium high-contrast'
     : accessibilityPrefs?.warmBackground
     ? 'theme-warm bg-[#FAF6EE] text-[#1D1E20]'
-    : 'bg-[#F5F8FA] text-[#12233D]';
+    : 'bg-[#F8FAFC] text-[#0F172A]';
 
   const motionClass = accessibilityPrefs?.reducedMotion ? 'motion-reduce' : '';
 
@@ -98,13 +98,13 @@ export const ApplicationLayout: React.FC = () => {
   }
 
   return (
-    <div className={`relative min-h-screen flex flex-col font-sans selection:bg-[#08785D] selection:text-white pb-20 md:pb-12 overflow-x-hidden w-full ${themeClass} ${textSizeClass} ${lineSpacingClass} ${motionClass}`}>
+    <div className={`relative min-h-screen flex flex-col font-sans selection:bg-[#08785D] selection:text-white pb-20 md:pb-0 overflow-x-hidden w-full ${themeClass} ${textSizeClass} ${lineSpacingClass} ${motionClass}`}>
       <CinematicBackdrop />
-      <div className="relative z-10 flex flex-col flex-1 min-h-screen w-full">
-        <Header />
-        <div className="flex flex-1 overflow-hidden min-w-0 w-full">
-          <Sidebar />
-          <main className="flex-1 overflow-y-auto p-3 sm:p-5 md:p-8 max-w-7xl mx-auto w-full min-w-0">
+      <div className="relative z-10 flex flex-1 min-h-screen w-full">
+        <Sidebar />
+        <div className="flex flex-col flex-1 min-w-0 min-h-screen">
+          <Header />
+          <main className="flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-7 md:px-8 md:py-8 max-w-6xl mx-auto w-full min-w-0">
             <ErrorBoundary key={activeTab}>
               <Suspense fallback={<ViewLoadingFallback />}>
                 {renderActiveView()}

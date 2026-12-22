@@ -157,14 +157,14 @@ html[data-theme="dark"] header {
 html[data-theme="dark"] aside,
 html[data-theme="dark"] [data-sidebar="true"],
 html[data-theme="dark"] .bg-white.border-r,
-html[data-theme="dark"] .border-r {
-  background-color: #0F172A !important;
-  border-color: #29384D !important;
+html[data-theme="dark"] aside.border-r {
+  background-color: rgba(11, 27, 50, 0.84) !important;
+  border-color: rgba(22, 217, 245, 0.18) !important;
 }
 
-/* Core Container Backgrounds & Main Workspaces */
+/* Core Container Backgrounds & Main Workspaces (keep transparent so CinematicBackdrop shines through) */
 html[data-theme="dark"] main {
-  background-color: #0B1220 !important;
+  background-color: transparent !important;
 }
 
 html[data-theme="dark"] .bg-white,
@@ -190,18 +190,21 @@ html[data-theme="dark"] .bg-slate-200 {
 }
 
 /* Typography Hierarchy */
+html[data-theme="dark"] .text-\[\#0F172A\],
 html[data-theme="dark"] .text-\[\#12233D\],
 html[data-theme="dark"] .text-slate-900,
 html[data-theme="dark"] .text-slate-800 {
   color: #E8EEF7 !important;
 }
 
+html[data-theme="dark"] .text-\[\#475569\],
 html[data-theme="dark"] .text-\[\#526176\],
 html[data-theme="dark"] .text-slate-600,
 html[data-theme="dark"] .text-slate-700 {
   color: #A8B6C9 !important;
 }
 
+html[data-theme="dark"] .text-\[\#64748B\],
 html[data-theme="dark"] .text-\[\#68778B\],
 html[data-theme="dark"] .text-slate-500,
 html[data-theme="dark"] .text-slate-400 {
@@ -210,6 +213,7 @@ html[data-theme="dark"] .text-slate-400 {
 
 /* Borders and Dividers */
 html[data-theme="dark"] .border-\[\#E1E7EE\],
+html[data-theme="dark"] .border-\[\#E2E8F0\],
 html[data-theme="dark"] .border-\[\#CBD5E1\],
 html[data-theme="dark"] .border-slate-200,
 html[data-theme="dark"] .border-slate-300,
@@ -236,15 +240,18 @@ html[data-theme="dark"] .hover\:bg-\[\#08785D\]:hover {
 }
 
 html[data-theme="dark"] .text-\[\#08785D\],
-html[data-theme="dark"] .text-\[\#06664E\] {
+html[data-theme="dark"] .text-\[\#06664E\],
+html[data-theme="dark"] .text-\[\#065F46\] {
   color: #2DD4BF !important;
 }
 
-html[data-theme="dark"] .bg-\[\#E8F7F0\] {
+html[data-theme="dark"] .bg-\[\#E8F7F0\],
+html[data-theme="dark"] .bg-\[\#ECFDF5\] {
   background-color: rgba(20, 184, 166, 0.15) !important;
 }
 
-html[data-theme="dark"] .hover\:bg-\[\#E8F7F0\]:hover {
+html[data-theme="dark"] .hover\:bg-\[\#E8F7F0\]:hover,
+html[data-theme="dark"] .hover\:bg-\[\#D1FAE5\]:hover {
   background-color: rgba(20, 184, 166, 0.25) !important;
   color: #2DD4BF !important;
 }
@@ -286,12 +293,17 @@ html[data-theme="dark"] .border-\[\#FCA5A5\] {
 }
 
 /* Blue / Info Semantic Cards */
-html[data-theme="dark"] .bg-\[\#EAF2FF\] {
-  background-color: rgba(56, 189, 248, 0.12) !important;
-  border-color: rgba(56, 189, 248, 0.35) !important;
+html[data-theme="dark"] .bg-\[\#EAF2FF\],
+html[data-theme="dark"] .bg-\[\#EFF6FF\] {
+  background-color: rgba(56, 189, 248, 0.14) !important;
 }
 
-html[data-theme="dark"] .text-\[\#245DC1\] {
+html[data-theme="dark"] .hover\:bg-\[\#DBEAFE\]:hover {
+  background-color: rgba(56, 189, 248, 0.24) !important;
+}
+
+html[data-theme="dark"] .text-\[\#245DC1\],
+html[data-theme="dark"] .text-\[\#1D4ED8\] {
   color: #38BDF8 !important;
 }
 
@@ -393,36 +405,64 @@ html[data-theme="dark"] .auth-page-root .auth-card {
 }
 
 /* =========================================================================
-   F1: Four-Theme Glass Design Tokens & Volumetric Utilities (Light / Dark / Warm / High Contrast)
+   Version 3 Design Tokens: Clean, Spacious, Calm Surfaces (Light / Dark / Warm / High Contrast)
+   Legacy class names (.glass-panel, .glass-card-3d, .icon-3d-*, .nav-active-glow)
+   are preserved as restrained Version 3 aliases for zero-breakage compatibility.
    ========================================================================= */
 :root,
 html[data-theme="light"] {
-  --ss-glass-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.92) 0%, rgba(244, 248, 252, 0.88) 100%);
-  --ss-glass-card-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.96) 0%, rgba(241, 245, 249, 0.9) 100%);
-  --ss-glass-border: rgba(187, 199, 224, 0.85);
-  --ss-glass-shadow: 0 12px 30px -12px rgba(18, 35, 61, 0.12), inset 0 1px 0 0 rgba(255, 255, 255, 0.85);
-  --ss-nav-active-bg: linear-gradient(90deg, #08785D 0%, #0D9488 100%);
-  --ss-nav-active-shadow: 0 8px 20px -6px rgba(8, 120, 93, 0.42);
+  --v3-bg: #F8FAFC;
+  --v3-surface: #FFFFFF;
+  --v3-surface-subtle: #F1F5F9;
+  --v3-border: #E2E8F0;
+  --v3-border-strong: #CBD5E1;
+  --v3-text: #0F172A;
+  --v3-text-secondary: #475569;
+  --v3-text-muted: #64748B;
+  --v3-accent: #08785D;
+  --v3-accent-hover: #065F46;
+  --v3-accent-soft: #ECFDF5;
+  --v3-shadow-subtle: 0 1px 2px rgba(15, 23, 42, 0.04);
+
+  --ss-glass-bg: #FFFFFF;
+  --ss-glass-card-bg: #FFFFFF;
+  --ss-glass-border: #E2E8F0;
+  --ss-glass-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --ss-nav-active-bg: #08785D;
+  --ss-nav-active-shadow: none;
   --ss-nav-active-text: #FFFFFF;
 }
 
 html[data-theme="dark"],
 html.dark,
 :root[data-theme="dark"] {
-  --ss-glass-bg: linear-gradient(145deg, rgba(16, 35, 63, 0.84) 0%, rgba(11, 27, 50, 0.76) 100%);
-  --ss-glass-card-bg: linear-gradient(155deg, rgba(22, 46, 82, 0.8) 0%, rgba(16, 35, 63, 0.74) 55%, rgba(7, 20, 38, 0.9) 100%);
-  --ss-glass-border: rgba(22, 217, 245, 0.22);
-  --ss-glass-shadow: 0 22px 46px -16px rgba(3, 14, 32, 0.88), inset 0 1px 0 0 rgba(22, 217, 245, 0.16);
-  --ss-nav-active-bg: linear-gradient(90deg, rgba(16, 185, 129, 0.96) 0%, rgba(13, 148, 136, 0.92) 100%);
-  --ss-nav-active-shadow: 0 10px 24px -6px rgba(13, 148, 136, 0.55), inset 0 1px 0 0 rgba(241, 245, 249, 0.3);
-  --ss-nav-active-text: #041224;
+  --v3-bg: #0B1220;
+  --v3-surface: #111C2F;
+  --v3-surface-subtle: #17243A;
+  --v3-border: #263449;
+  --v3-border-strong: #374963;
+  --v3-text: #E8EEF7;
+  --v3-text-secondary: #A8B6C9;
+  --v3-text-muted: #7E8FA6;
+  --v3-accent: #14B8A6;
+  --v3-accent-hover: #2DD4BF;
+  --v3-accent-soft: rgba(20, 184, 166, 0.14);
+  --v3-shadow-subtle: none;
+
+  --ss-glass-bg: #111C2F;
+  --ss-glass-card-bg: #111C2F;
+  --ss-glass-border: #263449;
+  --ss-glass-shadow: none;
+  --ss-nav-active-bg: #0D9488;
+  --ss-nav-active-shadow: none;
+  --ss-nav-active-text: #FFFFFF;
 }
 
 .theme-warm {
-  --ss-glass-bg: linear-gradient(145deg, rgba(255, 252, 245, 0.94) 0%, rgba(250, 244, 232, 0.9) 100%);
-  --ss-glass-card-bg: linear-gradient(155deg, rgba(255, 253, 248, 0.96) 0%, rgba(248, 241, 228, 0.92) 100%);
-  --ss-glass-border: rgba(214, 199, 173, 0.85);
-  --ss-glass-shadow: 0 12px 28px -12px rgba(68, 52, 29, 0.12), inset 0 1px 0 0 rgba(255, 255, 255, 0.8);
+  --ss-glass-bg: #FFFCF5;
+  --ss-glass-card-bg: #FFFCF5;
+  --ss-glass-border: #E2D5BE;
+  --ss-glass-shadow: 0 1px 2px rgba(68, 52, 29, 0.05);
 }
 
 .high-contrast {
@@ -439,14 +479,12 @@ html.dark,
   background: var(--ss-glass-bg);
   border-color: var(--ss-glass-border);
   box-shadow: var(--ss-glass-shadow);
-  backdrop-filter: blur(14px);
 }
 
 .glass-card-3d {
   background: var(--ss-glass-card-bg);
   border-color: var(--ss-glass-border);
   box-shadow: var(--ss-glass-shadow);
-  backdrop-filter: blur(12px);
 }
 
 .nav-active-glow {
@@ -456,54 +494,32 @@ html.dark,
 }
 
 .icon-3d-emerald {
-  background: linear-gradient(145deg, rgba(16, 185, 129, 0.24) 0%, rgba(13, 148, 136, 0.12) 100%);
-  box-shadow: 0 8px 18px -4px rgba(16, 185, 129, 0.28), inset 0 1px 1px rgba(255, 255, 255, 0.28);
+  background: var(--brand-primary-soft, #ECFDF5);
+  box-shadow: none;
 }
 .icon-3d-cyan {
-  background: linear-gradient(145deg, rgba(22, 217, 245, 0.22) 0%, rgba(13, 148, 136, 0.12) 100%);
-  box-shadow: 0 8px 18px -4px rgba(22, 217, 245, 0.26), inset 0 1px 1px rgba(255, 255, 255, 0.28);
+  background: var(--brand-info-soft, #EFF6FF);
+  box-shadow: none;
 }
 .icon-3d-amber {
-  background: linear-gradient(145deg, rgba(245, 158, 11, 0.24) 0%, rgba(245, 158, 11, 0.1) 100%);
-  box-shadow: 0 8px 18px -4px rgba(245, 158, 11, 0.26), inset 0 1px 1px rgba(255, 255, 255, 0.28);
+  background: var(--brand-warning-soft, #FFFBEB);
+  box-shadow: none;
 }
 .icon-3d-violet {
-  background: linear-gradient(145deg, rgba(168, 85, 247, 0.24) 0%, rgba(168, 85, 247, 0.1) 100%);
-  box-shadow: 0 8px 18px -4px rgba(168, 85, 247, 0.26), inset 0 1px 1px rgba(255, 255, 255, 0.28);
+  background: rgba(147, 51, 234, 0.08);
+  box-shadow: none;
 }
 
 .scan-beam {
-  background: linear-gradient(90deg, transparent 0%, rgba(22, 217, 245, 0.55) 50%, transparent 100%);
+  background: linear-gradient(90deg, transparent 0%, rgba(8, 120, 93, 0.25) 50%, transparent 100%);
 }
 
-@keyframes ssVolumetricSweepA {
-  0%   { transform: translate3d(-4%, -2%, 0) rotate(-14deg) scale(1); opacity: 0.36; }
-  50%  { transform: translate3d(5%, 3%, 0) rotate(-10deg) scale(1.06); opacity: 0.58; }
-  100% { transform: translate3d(-2%, 5%, 0) rotate(-16deg) scale(0.96); opacity: 0.4; }
-}
-@keyframes ssVolumetricSweepB {
-  0%   { transform: translate3d(4%, 3%, 0) rotate(18deg) scale(1.04); opacity: 0.3; }
-  50%  { transform: translate3d(-5%, -4%, 0) rotate(12deg) scale(0.95); opacity: 0.52; }
-  100% { transform: translate3d(2%, -2%, 0) rotate(20deg) scale(1.06); opacity: 0.34; }
-}
-@keyframes ssAmbientCorePulse {
-  0%, 100% { opacity: 0.38; transform: scale(1); }
-  50%      { opacity: 0.66; transform: scale(1.06); }
-}
-
-.volumetric-beam-1 {
-  background: linear-gradient(115deg, rgba(22, 217, 245, 0) 0%, rgba(22, 217, 245, 0.14) 45%, rgba(16, 185, 129, 0.08) 70%, transparent 100%);
-  animation: ssVolumetricSweepA 26s ease-in-out infinite alternate;
-  will-change: transform, opacity;
-}
-.volumetric-beam-2 {
-  background: linear-gradient(245deg, rgba(16, 185, 129, 0) 0%, rgba(13, 148, 136, 0.14) 48%, rgba(22, 217, 245, 0.08) 72%, transparent 100%);
-  animation: ssVolumetricSweepB 32s ease-in-out infinite alternate;
-  will-change: transform, opacity;
-}
+/* Calm Version 3: suppress distracting volumetric sweeping beams */
+.volumetric-beam-1,
+.volumetric-beam-2,
 .ambient-core-pulse {
-  animation: ssAmbientCorePulse 16s ease-in-out infinite;
-  will-change: transform, opacity;
+  opacity: 0.08;
+  animation: none !important;
 }
 
 .motion-reduce .volumetric-beam-1,

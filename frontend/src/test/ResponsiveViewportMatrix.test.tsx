@@ -41,7 +41,6 @@ describe('Responsive Viewport Matrix Verification', () => {
 
       // Verify header branding
       expect(screen.getAllByText(/Suchna/i).length).toBeGreaterThan(0);
-      expect(screen.getAllByText(/PS02/i).length).toBeGreaterThan(0);
 
       // Verify mobile bottom navigation is rendered in the DOM
       const bottomNav = screen.getByLabelText('Mobile Bottom Navigation');

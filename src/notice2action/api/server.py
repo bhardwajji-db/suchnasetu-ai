@@ -1763,6 +1763,7 @@ async def ingest_upload_endpoint(
             detected_language=doc_lang,
             language_confidence=doc_conf,
             is_mixed_language=doc_mixed,
+            owner_id=current_user.get("id"),
         )
 
         try:
@@ -4057,6 +4058,32 @@ def get_demo_library_endpoint(
 
 
 
+@app.get("/api/demo-library/{demo_id}/file")
+def get_demo_library_file_endpoint(demo_id: str):
+    """Serves the original version-controlled Demo Library file inline with path-traversal protection."""
+    import mimetypes
+    demos = get_db().list_demos()
+    matched = next((d for d in demos if d["id"] == demo_id), None)
+    if not matched:
+        raise HTTPException(status_code=404, detail=f"Demo '{demo_id}' not found in registry.")
+    demo_root = (PROJECT_ROOT / "tests" / "fixtures" / "demo_library").resolve()
+    file_path = (demo_root / matched["source_file"]).resolve()
+    try:
+        file_path.relative_to(demo_root)
+    except ValueError:
+        raise HTTPException(status_code=403, detail="Access outside demo library is forbidden.")
+    if not file_path.is_file():
+        raise HTTPException(status_code=404, detail="Original demo file not found on disk.")
+    mime, _ = mimetypes.guess_type(file_path.name)
+    mime = mime or "application/octet-stream"
+    safe_dl_name = Path(file_path.name).name
+    return Response(
+        content=file_path.read_bytes(),
+        media_type=mime,
+        headers={"Content-Disposition": f'inline; filename="{safe_dl_name}"'},
+    )
+
+
 @app.post("/api/demo-library/{demo_id}/load")
 
 def load_demo_library_item_endpoint(
@@ -4090,11 +4117,25 @@ def load_demo_library_item_endpoint(
 
     filename = file_path.name
 
-    res = ingest_uploaded_file(filename, file_bytes)
+    demo_source_lang = matched.get("source_lang") or "auto"
+
+    res = ingest_uploaded_file(filename, file_bytes, target_lang=demo_source_lang)
+
+    if res.error:
+
+        raise HTTPException(status_code=400, detail=res.error)
 
 
 
     raw_text = res.raw_text or ""
+
+    if res.source_type == "image" and res.image is not None:
+
+        ocr_res = extract_text_from_image(res.image, target_lang=demo_source_lang)
+
+        raw_text = (ocr_res.extracted_text or "").strip()
+
+
 
     fp = hashlib.sha256(raw_text.strip().encode("utf-8")).hexdigest() if raw_text else ""
 
@@ -4212,6 +4253,48 @@ def list_saved_documents_endpoint(
     all_docs = get_db().list_documents(limit=5000, offset=0)
     user_docs = [d.to_dict() for d in all_docs if d.id in allowed_doc_ids]
     return user_docs[offset : offset + limit]
+
+
+@app.get("/api/documents/{document_id}/file")
+def get_document_original_file_endpoint(
+    document_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user_or_guest),
+):
+    """Streams the exact original uploaded file for an authorized owner/admin with traversal protection."""
+    import mimetypes
+    doc = get_db().get_document(document_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    doc_dict = doc.to_dict() if hasattr(doc, "to_dict") else dict(doc)
+    owner_row = get_db().get_connection().execute(
+        "SELECT owner_id FROM documents WHERE id = ?;", (document_id,)
+    ).fetchone()
+    true_owner_id = owner_row[0] if owner_row else doc_dict.get("owner_id")
+    _assert_owner(true_owner_id, current_user, "document")
+    stored_path = doc_dict.get("stored_file_path") or doc_dict.get("file_path")
+    if not stored_path:
+        raise HTTPException(status_code=404, detail="Original uploaded file path not recorded for this document.")
+    uploads_root = get_db().uploads_dir.resolve()
+    p = Path(stored_path)
+    if not p.is_absolute():
+        p = (PROJECT_ROOT / p).resolve()
+    else:
+        p = p.resolve()
+    try:
+        p.relative_to(uploads_root)
+    except ValueError:
+        raise HTTPException(status_code=403, detail="Access outside uploads directory is forbidden.")
+    if not p.exists() or not p.is_file():
+        get_db().ensure_local_file(p, expected_sha256=doc_dict.get("file_hash"))
+    if not p.exists() or not p.is_file():
+        raise HTTPException(status_code=404, detail="Original uploaded file not found on disk.")
+    orig_name = Path(doc_dict.get("original_filename") or p.name).name
+    mime = doc_dict.get("mime_type") or mimetypes.guess_type(orig_name)[0] or "application/octet-stream"
+    return Response(
+        content=p.read_bytes(),
+        media_type=mime,
+        headers={"Content-Disposition": f'inline; filename="{orig_name}"'},
+    )
 
 
 @app.get("/api/test-archive")
